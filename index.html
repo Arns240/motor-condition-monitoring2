@@ -1,0 +1,2128 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Motor Condition Monitoring &amp; Predictive Maintenance | TUM EEE 4502</title>
+  <style>
+    /* =========================
+       DESIGN TOKENS & THEMING
+       ========================= */
+    :root {
+      --bg: #0b1120;
+      --bg-elevated: #111827;
+      --card: #151e31;
+      --card-hover: #1b263d;
+      --border: #26334d;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+
+      /* Status Palette */
+      --healthy: #10b981;
+      --healthy-bg: rgba(16, 185, 129, 0.15);
+      --warning: #f59e0b;
+      --warning-bg: rgba(245, 158, 11, 0.15);
+      --fault: #ef4444;
+      --fault-bg: rgba(239, 68, 68, 0.15);
+      --error: #a855f7;
+      --error-bg: rgba(168, 85, 247, 0.16);
+      --stale: #64748b;
+      --stale-bg: rgba(100, 116, 139, 0.2);
+
+      --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.45);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    [data-theme="light"] {
+      --bg: #f1f5f9;
+      --bg-elevated: #e2e8f0;
+      --card: #ffffff;
+      --card-hover: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --accent: #0284c7;
+      --accent-soft: rgba(2, 132, 199, 0.1);
+      --shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.12);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font);
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+      padding-bottom: 48px;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    /* =========================
+       HEADER / TOP NAVIGATION
+       ========================= */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 14px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      cursor: pointer;
+    }
+
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+    }
+
+    .brand h1 { font-size: 1.12rem; font-weight: 700; letter-spacing: -0.01em; }
+    .brand p { font-size: 0.76rem; color: var(--text-muted); margin-top: 2px; }
+
+    .header-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .clock-pill {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 7px 11px;
+      border-radius: 9px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: var(--healthy-bg);
+      color: var(--healthy);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .conn-pill.paused {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+
+    .pulse-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: currentColor;
+      animation: pulse 1.6s infinite;
+    }
+    .conn-pill.paused .pulse-dot { animation: none; }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
+
+    /* NAV BAR WITH DROPDOWN */
+    .nav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .nav-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dropdown-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px 10px;
+    }
+
+    .dropdown-wrap label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    /* =========================
+       HAMBURGER BUTTON & DRAWER
+       ========================= */
+    .hamburger-btn {
+      width: 42px;
+      height: 42px;
+      padding: 0;
+      border-radius: 10px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .hamburger-btn:hover {
+      border-color: var(--accent);
+      background: var(--card-hover);
+    }
+
+    .hamburger-btn .bar {
+      width: 20px;
+      height: 2.2px;
+      background: var(--text);
+      border-radius: 999px;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.62);
+      backdrop-filter: blur(2px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+      z-index: 900;
+    }
+
+    .drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .sidebar-drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 320px;
+      max-width: 88vw;
+      background: var(--card);
+      border-right: 1px solid var(--border);
+      box-shadow: 12px 0 36px rgba(0, 0, 0, 0.45);
+      transform: translateX(-100%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 950;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sidebar-drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-elevated);
+    }
+
+    .drawer-header h2 {
+      font-size: 0.96rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .drawer-header p {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .drawer-close {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      font-size: 1.1rem;
+      line-height: 1;
+    }
+
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    body.drawer-open {
+      overflow: hidden;
+    }
+
+    .drawer-section-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      padding: 4px 4px 2px;
+    }
+
+    .drawer-home-btn {
+      width: 100%;
+      justify-content: flex-start;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .drawer-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      background: var(--bg-elevated);
+    }
+
+    .drawer-machine {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-elevated);
+    }
+
+    .drawer-machine-btn {
+      width: 100%;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 11px 12px;
+      text-align: left;
+    }
+
+    .drawer-machine-btn:hover {
+      background: var(--card-hover);
+    }
+
+    .drawer-machine-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .drawer-machine-name {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .drawer-machine-loc {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .drawer-machine-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .drawer-chevron {
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      transition: transform 0.2s ease;
+    }
+
+    .drawer-machine.expanded .drawer-chevron {
+      transform: rotate(90deg);
+    }
+
+    .drawer-motors {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 8px 8px;
+      border-top: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    .drawer-machine.expanded .drawer-motors {
+      display: flex;
+    }
+
+    .drawer-motor-btn {
+      width: 100%;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .drawer-motor-btn:hover {
+      background: var(--card-hover);
+      border-color: var(--border);
+    }
+
+    .drawer-motor-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .drawer-motor-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .drawer-motor-dot, .mini-dot, .summary-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .drawer-motor-dot.healthy, .mini-dot.healthy { background: var(--healthy); }
+    .drawer-motor-dot.warning, .mini-dot.warning { background: var(--warning); }
+    .drawer-motor-dot.fault, .mini-dot.fault { background: var(--fault); }
+    .drawer-motor-dot.error, .mini-dot.error { background: var(--error); }
+
+    .drawer-motor-status {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    /* =========================
+       BUTTONS & INPUTS
+       ========================= */
+    button {
+      font-family: var(--font);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 13px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      background: var(--card-hover);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #0b1120;
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+
+    .btn-primary:hover {
+      background: #7dd3fc;
+      border-color: #7dd3fc;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.72rem;
+      border-radius: 7px;
+    }
+
+    select, input[type="text"], input[type="date"] {
+      font-family: var(--font);
+      font-size: 0.8rem;
+      color: var(--text);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      outline: none;
+    }
+
+    select:focus, input[type="text"]:focus, input[type="date"]:focus {
+      border-color: var(--accent);
+    }
+
+    /* =========================
+       BADGES
+       ========================= */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .badge.healthy, .badge.completed { background: var(--healthy-bg); color: var(--healthy); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .badge.warning, .badge.due-soon { background: var(--warning-bg); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge.fault, .badge.overdue { background: var(--fault-bg); color: var(--fault); border: 1px solid rgba(239, 68, 68, 0.4); }
+    .badge.error { background: var(--error-bg); color: var(--error); border: 1px solid rgba(168, 85, 247, 0.4); }
+    .badge.stale, .badge.scheduled { background: var(--stale-bg); color: var(--text-muted); border: 1px solid var(--border); }
+
+    /* =========================
+       SUMMARY KPI STRIP
+       ========================= */
+    .summary-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .summary-tile {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow);
+    }
+
+    .summary-tile .label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    .summary-tile .value {
+      font-size: 1.5rem;
+      font-weight: 800;
+      margin-top: 2px;
+      font-family: var(--mono);
+    }
+
+    /* =========================
+       PANELS & SECTION HEADERS
+       ========================= */
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 18px 0 12px;
+    }
+
+    .section-header h2 {
+      font-size: 1.05rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .section-header span {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    .breadcrumb a {
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    .breadcrumb a:hover { text-decoration: underline; }
+    .breadcrumb .current { color: var(--text); font-weight: 700; }
+
+    /* =========================
+       ALERTS BANNER
+       ========================= */
+    .alerts-banner {
+      background: var(--card);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      border-left: 4px solid var(--fault);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+
+    .alerts-banner.all-clear {
+      border-color: rgba(16, 185, 129, 0.4);
+      border-left-color: var(--healthy);
+    }
+
+    .alerts-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .alert-chip {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .alert-chip:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    .alert-chip-title { font-size: 0.8rem; font-weight: 700; }
+    .alert-chip-sub { font-size: 0.7rem; color: var(--text-muted); margin-top: 2px; }
+
+    /* =========================
+       HOME PRIORITY & MOTOR CARDS
+       ========================= */
+    .priority-grid, .motors-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .machine-card, .motor-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+
+    .machine-card:hover, .motor-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      background: var(--card-hover);
+    }
+
+    .machine-card.status-fault { border-top: 3px solid var(--fault); }
+    .machine-card.status-error { border-top: 3px solid var(--error); }
+    .machine-card.status-warning { border-top: 3px solid var(--warning); }
+    .machine-card.status-healthy { border-top: 3px solid var(--healthy); }
+
+    .machine-card-top, .motor-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .priority-rank {
+      font-size: 0.65rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      font-family: var(--mono);
+    }
+
+    .machine-name { font-size: 1.05rem; font-weight: 800; margin-top: 2px; }
+    .machine-loc { font-size: 0.74rem; color: var(--text-muted); }
+
+    .motor-breakdown {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mini-motor-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+    }
+
+    .machine-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .mini-metrics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+
+    .mini-metric {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+
+    .mini-metric .m-label { font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; }
+    .mini-metric .m-val { font-size: 0.85rem; font-weight: 800; font-family: var(--mono); margin-top: 2px; }
+
+    /* =========================
+       MAINTENANCE TABLE & FORM
+       ========================= */
+    .table-wrap { width: 100%; overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      background: var(--bg-elevated);
+    }
+
+    tr.task-done td {
+      opacity: 0.55;
+      text-decoration: line-through;
+    }
+    tr.task-done td:last-child { text-decoration: none; opacity: 1; }
+
+    .add-task-form {
+      display: grid;
+      grid-template-columns: 1.4fr 2fr 1fr 1fr auto;
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* =========================
+       MOTOR DETAIL VIEW
+       ========================= */
+    .detail-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .detail-header h2 {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.2rem;
+      font-weight: 800;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .kpi-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .kpi-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .kpi-sensor {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+
+    .kpi-value {
+      font-size: 1.65rem;
+      font-weight: 800;
+      font-family: var(--mono);
+      margin: 6px 0 4px;
+    }
+
+    .kpi-unit { font-size: 0.9rem; color: var(--text-muted); margin-left: 3px; font-weight: 600; }
+    .kpi-note { font-size: 0.7rem; color: var(--text-muted); }
+
+    .progress-bar {
+      width: 100%;
+      height: 7px;
+      background: var(--card);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #0ea5e9, #10b981);
+      border-radius: 999px;
+      transition: width 0.3s ease;
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .chart-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chart-title { font-size: 0.8rem; font-weight: 700; }
+    .chart-legend { display: flex; gap: 10px; font-size: 0.68rem; color: var(--text-muted); }
+    .legend-item { display: inline-flex; align-items: center; gap: 4px; }
+    .legend-line { width: 12px; height: 2px; display: inline-block; }
+
+    .canvas-wrap {
+      width: 100%;
+      height: 155px;
+      position: relative;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .sub-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .sub-panel h3 {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.84rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    .slider-row { margin-bottom: 10px; }
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      margin-bottom: 4px;
+      color: var(--text-muted);
+    }
+    .slider-label span:last-child { font-family: var(--mono); color: var(--text); font-weight: 700; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    .demo-buttons {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+
+    .demo-btn { font-size: 0.74rem; padding: 8px 10px; text-align: left; }
+    .demo-btn.ok:hover { border-color: var(--healthy); color: var(--healthy); }
+    .demo-btn.warn:hover { border-color: var(--warning); color: var(--warning); }
+    .demo-btn.flt:hover { border-color: var(--fault); color: var(--fault); }
+    .demo-btn.err:hover { border-color: var(--error); color: var(--error); }
+    .demo-btn.active-stale { border-color: var(--warning); background: var(--warning-bg); color: var(--warning); }
+
+    .log-list {
+      max-height: 210px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .log-item {
+      font-size: 0.72rem;
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--card);
+      border-left: 3px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+    .log-item.healthy { border-left-color: var(--healthy); }
+    .log-item.warning { border-left-color: var(--warning); }
+    .log-item.fault { border-left-color: var(--fault); }
+    .log-item.error { border-left-color: var(--error); }
+    .log-time { font-family: var(--mono); color: var(--text-muted); flex-shrink: 0; }
+
+    details.json-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    details.json-panel summary {
+      padding: 11px 14px; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+      list-style: none; display: flex; align-items: center; justify-content: space-between;
+    }
+    details.json-panel summary:hover { background: var(--card-hover); }
+    .json-content { padding: 0 14px 14px; border-top: 1px solid var(--border); }
+    .json-toolbar { display: flex; justify-content: space-between; align-items: center; padding: 9px 0 7px; font-size: 0.73rem; color: var(--text-muted); }
+    pre {
+      background: #070c17; color: #a5f3fc; padding: 12px; border-radius: 8px;
+      font-family: var(--mono); font-size: 0.76rem; overflow-x: auto; border: 1px solid #1e293b; line-height: 1.5;
+    }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--card); color: var(--text);
+      border: 1px solid var(--accent); padding: 10px 14px; border-radius: 10px;
+      font-size: 0.78rem; font-weight: 600; box-shadow: var(--shadow);
+      opacity: 0; pointer-events: none; transform: translateY(10px); transition: all 0.25s ease; z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 900px) {
+      .add-task-form { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 640px) {
+      .mini-metrics { grid-template-columns: repeat(3, 1fr); }
+      .add-task-form { grid-template-columns: 1fr; }
+      select { min-width: 180px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- HEADER -->
+    <header>
+      <div class="brand" id="brandHomeBtn" title="Return to Priority Overview">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>IoT-Based Motor Condition Monitoring &amp; Predictive Maintenance</h1>
+          <p>Technical University of Mombasa &bull; EEE 4502 &bull; 6 Machines &bull; 18 Monitored Motors</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="clock-pill" id="liveClock">--:--:--</div>
+        <div id="connPill" class="conn-pill" role="status">
+          <span class="pulse-dot"></span>
+          <span id="connText">Stream Live</span>
+        </div>
+        <button id="togglePauseBtn" type="button" class="btn-primary">&#10074;&#10074; Pause</button>
+        <button id="toggleThemeBtn" type="button">&#9728;&#65039; Light</button>
+      </div>
+    </header>
+
+    <!-- NAVIGATION BAR & MACHINE DROPDOWN -->
+    <nav class="nav-bar" aria-label="Primary dashboard navigation">
+      <div class="nav-left">
+        <button id="hamburgerBtn" type="button" class="hamburger-btn" aria-label="Open machines menu" aria-expanded="false" aria-controls="sidebarDrawer">
+          <span class="bar"></span>
+          <span class="bar"></span>
+          <span class="bar"></span>
+        </button>
+        <button id="btnHome" type="button" class="btn-primary">&#8962; Home (Priority Overview)</button>
+        <button id="btnJumpMaint" type="button">&#128197; Scheduled Maintenance</button>
+        <span style="font-size: 0.8rem; color: var(--text-muted);" id="activeSelectionLabel">All 6 Machines &bull; 18 Motors</span>
+      </div>
+      <div style="font-size: 0.76rem; color: var(--text-muted);" id="navHint">
+        Ranking machines by fault &amp; warning priority
+      </div>
+    </nav>
+
+    <!-- SLIDE-OUT SIDEBAR DRAWER -->
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <aside class="sidebar-drawer" id="sidebarDrawer" aria-label="Machines and motors navigation drawer">
+      <div class="drawer-header">
+        <div>
+          <h2>Machines &amp; Motors</h2>
+          <p>Select a machine to view Motors 1, 2, 3</p>
+        </div>
+        <button type="button" class="drawer-close" id="drawerCloseBtn" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="drawer-body">
+        <button type="button" class="drawer-home-btn btn-primary" id="drawerHomeBtn">&#8962; Priority Home Overview</button>
+        <div class="drawer-section-label">Monitored Machines (6)</div>
+        <div id="drawerMachineList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+      <div class="drawer-footer">
+        Click any motor to inspect Temperature, Vibration, Current &amp; Health Status.
+      </div>
+    </aside>
+
+    <!-- SUMMARY KPI STRIP -->
+    <section class="summary-bar" aria-label="Fleet status summary">
+      <div class="summary-tile">
+        <div>
+          <div class="label">Machines</div>
+          <div class="value" id="sumMachines">6</div>
+        </div>
+        <span class="summary-dot" style="background: var(--accent);"></span>
+      </div>
+      <div class="summary-tile">
+        <div>
+          <div class="label">Motors</div>
+          <div class="value" id="sumMotors">18</div>
+        </div>
+        <span class="summary-dot" style="background: var(--accent);"></span>
+      </div>
+      <div class="summary-tile">
+        <div>
+          <div class="label">Fault</div>
+          <div class="value" id="sumFault" style="color: var(--fault);">0</div>
+        </div>
+        <span class="summary-dot" style="background: var(--fault);"></span>
+      </div>
+      <div class="summary-tile">
+        <div>
+          <div class="label">Sensor Error</div>
+          <div class="value" id="sumError" style="color: var(--error);">0</div>
+        </div>
+        <span class="summary-dot" style="background: var(--error);"></span>
+      </div>
+      <div class="summary-tile">
+        <div>
+          <div class="label">Warning</div>
+          <div class="value" id="sumWarning" style="color: var(--warning);">0</div>
+        </div>
+        <span class="summary-dot" style="background: var(--warning);"></span>
+      </div>
+      <div class="summary-tile">
+        <div>
+          <div class="label">Healthy</div>
+          <div class="value" id="sumHealthy" style="color: var(--healthy);">18</div>
+        </div>
+        <span class="summary-dot" style="background: var(--healthy);"></span>
+      </div>
+    </section>
+
+    <!-- DYNAMIC VIEW CONTAINER -->
+    <main id="viewHome"></main>
+    <main id="viewMachine" style="display: none;"></main>
+    <main id="viewMotor" style="display: none;">
+      <div class="breadcrumb" id="motorBreadcrumb"></div>
+      <section class="panel">
+        <div class="detail-header">
+          <div>
+            <h2>
+              <span id="detailMotorName">Motor</span>
+              <span id="detailBadge" class="badge healthy">Healthy</span>
+              <span id="detailStaleBadge" class="badge stale" style="display:none;">Stale Data</span>
+            </h2>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px;" id="detailMeta">--</div>
+          </div>
+          <div style="font-size:0.76rem;color:var(--text-muted);text-align:right;">
+            <div>Last packet: <strong id="detailLastSeen">0s ago</strong></div>
+            <div id="detailReason" style="margin-top:2px;">--</div>
+          </div>
+        </div>
+
+        <!-- 6 KPI TILES -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Bus Voltage</span><span class="kpi-sensor">INA219</span></div>
+            <div class="kpi-value"><span id="kpiVoltage">--</span><span class="kpi-unit">V</span></div>
+            <div class="kpi-note">DC motor supply branch</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Motor Current</span><span class="kpi-sensor">INA219</span></div>
+            <div class="kpi-value"><span id="kpiCurrent">--</span><span class="kpi-unit">A</span></div>
+            <div class="kpi-note" id="kpiCurrentNote">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Vibration Ind.</span><span class="kpi-sensor">MPU6050</span></div>
+            <div class="kpi-value"><span id="kpiVib">--</span><span class="kpi-unit">g</span></div>
+            <div class="kpi-note" id="kpiVibNote">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Ambient Temp</span><span class="kpi-sensor">DHT22</span></div>
+            <div class="kpi-value"><span id="kpiTemp">--</span><span class="kpi-unit">&deg;C</span></div>
+            <div class="kpi-note" id="kpiTempNote">Ambient near motor</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Motor Speed</span><span class="kpi-sensor">PWM</span></div>
+            <div class="kpi-value"><span id="kpiPwm">--</span><span class="kpi-unit">%</span></div>
+            <div class="progress-bar"><div class="progress-fill" id="pwmBar" style="width: 60%;"></div></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Link / Sequence</span><span class="kpi-sensor">Wi-Fi</span></div>
+            <div class="kpi-value" style="font-size:1.25rem;" id="kpiLink">ONLINE</div>
+            <div class="kpi-note" id="kpiSeq">Seq #0</div>
+          </div>
+        </div>
+
+        <!-- 3 ROLLING CANVAS CHARTS -->
+        <div class="charts-grid">
+          <div class="chart-box">
+            <div class="chart-header">
+              <span class="chart-title">Current (A) &mdash; INA219</span>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-line" style="background:#38bdf8;"></span>Live</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--warning);"></span>Warn</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--fault);"></span>Fault</span>
+              </div>
+            </div>
+            <div class="canvas-wrap"><canvas id="currentChart"></canvas></div>
+          </div>
+          <div class="chart-box">
+            <div class="chart-header">
+              <span class="chart-title">Vibration (g) &mdash; MPU6050</span>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-line" style="background:#2dd4bf;"></span>Live</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--warning);"></span>Warn</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--fault);"></span>Fault</span>
+              </div>
+            </div>
+            <div class="canvas-wrap"><canvas id="vibChart"></canvas></div>
+          </div>
+          <div class="chart-box">
+            <div class="chart-header">
+              <span class="chart-title">Temperature (&deg;C) &mdash; DHT22</span>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-line" style="background:#fb923c;"></span>Live</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--warning);"></span>Warn</span>
+                <span class="legend-item"><span class="legend-line" style="border-top:2px dashed var(--fault);"></span>Fault</span>
+              </div>
+            </div>
+            <div class="canvas-wrap"><canvas id="tempChart"></canvas></div>
+          </div>
+        </div>
+
+        <!-- CONTROLS & LOGS -->
+        <div class="controls-grid">
+          <div class="sub-panel">
+            <h3><span>Threshold Configuration</span><span style="font-size:0.68rem;color:var(--text-muted);font-weight:500;">Propagates to Machine &amp; Home</span></h3>
+            <div class="slider-row">
+              <div class="slider-label"><span>Current Warning</span><span id="lblCurrWarn">0.80 A</span></div>
+              <input type="range" id="currWarnSlider" min="0.4" max="1.4" step="0.05" value="0.8" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Current Fault</span><span id="lblCurrFault">1.20 A</span></div>
+              <input type="range" id="currFaultSlider" min="0.6" max="1.8" step="0.05" value="1.2" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Vibration Warning</span><span id="lblVibWarn">0.35 g</span></div>
+              <input type="range" id="vibWarnSlider" min="0.15" max="0.8" step="0.05" value="0.35" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Vibration Fault</span><span id="lblVibFault">0.60 g</span></div>
+              <input type="range" id="vibFaultSlider" min="0.3" max="1.1" step="0.05" value="0.6" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Temp Warning</span><span id="lblTempWarn">36.0 &deg;C</span></div>
+              <input type="range" id="tempWarnSlider" min="28" max="45" step="0.5" value="36" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Temp Fault</span><span id="lblTempFault">42.0 &deg;C</span></div>
+              <input type="range" id="tempFaultSlider" min="32" max="55" step="0.5" value="42" />
+            </div>
+          </div>
+
+          <div class="sub-panel">
+            <h3><span>Examiner Demo Controls</span><span style="font-size:0.68rem;color:var(--text-muted);font-weight:500;">Active Motor</span></h3>
+            <div class="demo-buttons">
+              <button type="button" class="demo-btn ok" id="btnSimHealthy">&#9679; Normal / Healthy</button>
+              <button type="button" class="demo-btn warn" id="btnSimWarnCurr">&#9650; Warn: High Current</button>
+              <button type="button" class="demo-btn warn" id="btnSimWarnVib">&#9650; Warn: High Vib</button>
+              <button type="button" class="demo-btn flt" id="btnSimFault">&#9632; Fault (Overload)</button>
+              <button type="button" class="demo-btn err" id="btnSimError">&#10006; Sensor Error</button>
+              <button type="button" class="demo-btn" id="btnSimStale">&#128246; Toggle Stale</button>
+            </div>
+            <div id="motorMaintBox" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:0.75rem;"></div>
+          </div>
+
+          <div class="sub-panel">
+            <h3><span>Motor Event Log</span><button type="button" id="btnClearLog" class="btn-sm">Clear</button></h3>
+            <div class="log-list" id="eventLog"></div>
+          </div>
+        </div>
+
+        <!-- COLLAPSIBLE ESP32 JSON PAYLOAD -->
+        <details class="json-panel">
+          <summary>
+            <span>ESP32 JSON Payload Preview (Wi-Fi Telemetry Format)</span>
+            <span style="font-size:0.74rem;color:var(--accent);font-weight:600;">Click to expand &#9662;</span>
+          </summary>
+          <div class="json-content">
+            <div class="json-toolbar">
+              <span>Includes machine_id, motor_id, readings, status, speed_pct &amp; timestamp</span>
+              <button type="button" id="btnCopyJson" class="btn-sm">Copy JSON</button>
+            </div>
+            <pre id="jsonPreview"></pre>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status">Copied!</div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =========================
+         CONSTANTS & THRESHOLDS
+         ========================= */
+      const MAX_HISTORY = 32;
+      const STALE_SEC = 10;
+      const STATUS_RANK = { fault: 4, error: 3, warning: 2, healthy: 1 };
+
+      const thresholds = {
+        currentWarn: 0.80,
+        currentFault: 1.20,
+        vibWarn: 0.35,
+        vibFault: 0.60,
+        tempWarn: 36.0,
+        tempFault: 42.0
+      };
+
+      /* =========================
+         6 MACHINES × 3 MOTORS DATA
+         ========================= */
+      const machineDefs = [
+        { id: "M1", name: "Machine 1", location: "Line A — Milling Station", motors: [["M1A", "Motor 1A: Main Drive", "fault"], ["M1B", "Motor 1B: Feed Pump", "warning"], ["M1C", "Motor 1C: Cooling Fan", "healthy"]] },
+        { id: "M2", name: "Machine 2", location: "Line A — Conveyor Unit", motors: [["M2A", "Motor 2A: Belt Drive", "healthy"], ["M2B", "Motor 2B: Tension Roller", "healthy"], ["M2C", "Motor 2C: Exhaust Fan", "healthy"]] },
+        { id: "M3", name: "Machine 3", location: "Line B — Hydraulic Press", motors: [["M3A", "Motor 3A: Oil Pump", "warning"], ["M3B", "Motor 3B: Return Actuator", "healthy"], ["M3C", "Motor 3C: Cooler Blower", "healthy"]] },
+        { id: "M4", name: "Machine 4", location: "Line B — Packaging Line", motors: [["M4A", "Motor 4A: Sealer Drive", "healthy"], ["M4B", "Motor 4B: Label Feeder", "error"], ["M4C", "Motor 4C: Vacuum Pump", "healthy"]] },
+        { id: "M5", name: "Machine 5", location: "Line C — Mixing Tank", motors: [["M5A", "Motor 5A: Agitator", "healthy"], ["M5B", "Motor 5B: Transfer Pump", "healthy"], ["M5C", "Motor 5C: Ventilation Fan", "healthy"]] },
+        { id: "M6", name: "Machine 6", location: "Line C — Water Treatment", motors: [["M6A", "Motor 6A: Intake Pump", "healthy"], ["M6B", "Motor 6B: Booster Pump", "warning"], ["M6C", "Motor 6C: Air Blower", "healthy"]] }
+      ];
+
+      const machines = machineDefs.map((def, idx) => ({
+        id: def.id,
+        name: def.name,
+        location: def.location,
+        motors: def.motors.map(([mid, mname, initMode], mIdx) => {
+          const baseV = 7.4 - mIdx * 0.05;
+          const baseC = initMode === "fault" ? 1.32 : initMode === "warning" ? 0.94 : 0.44 + mIdx * 0.04;
+          const baseG = initMode === "fault" ? 0.74 : initMode === "warning" ? 0.30 : 0.16 + mIdx * 0.02;
+          const baseT = initMode === "fault" ? 39.2 : initMode === "warning" ? 33.4 : 27.2 + idx * 0.3;
+          const motor = {
+            id: mid,
+            machineId: def.id,
+            name: mname,
+            seq: 100 + idx * 17 + mIdx * 5,
+            voltage: initMode === "error" ? null : baseV,
+            current: initMode === "error" ? NaN : baseC,
+            vib: initMode === "error" ? NaN : baseG,
+            temp: baseT,
+            pwm: initMode === "fault" ? 90 : initMode === "warning" ? 78 : 65,
+            mode: initMode === "warning" ? "warn_curr" : initMode,
+            offline: false,
+            status: "healthy",
+            reason: "All readings within configured limits.",
+            lastSeenMs: Date.now(),
+            histCurr: [],
+            histVib: [],
+            histTemp: []
+          };
+          for (let i = 0; i < 18; i++) {
+            motor.histCurr.push(Number.isNaN(motor.current) ? null : Number((motor.current + rand(-0.05, 0.05)).toFixed(2)));
+            motor.histVib.push(Number.isNaN(motor.vib) ? null : Number((motor.vib + rand(-0.03, 0.03)).toFixed(2)));
+            motor.histTemp.push(Number((motor.temp + rand(-0.3, 0.3)).toFixed(1)));
+          }
+          return motor;
+        })
+      }));
+
+      /* =========================
+         SCHEDULED MAINTENANCE DATA
+         ========================= */
+      let maintenanceTasks = [
+        { id: 1, machineId: "M1", motorId: "M1A", task: "Inspect bearing alignment & tighten mount bolts", dueDate: "2026-12-15", priority: "Overdue", done: false },
+        { id: 2, machineId: "M4", motorId: "M4B", task: "Replace loose I²C jumper & recalibrate INA219", dueDate: "2026-12-18", priority: "Due Soon", done: false },
+        { id: 3, machineId: "M3", motorId: "M3A", task: "Check oil viscosity & clean intake filter", dueDate: "2026-12-20", priority: "Due Soon", done: false },
+        { id: 4, machineId: "M1", motorId: "M1B", task: "Measure brush wear & verify DRV8833 cooling", dueDate: "2026-12-24", priority: "Scheduled", done: false },
+        { id: 5, machineId: "M6", motorId: "M6B", task: "Flush booster pump seal & check shaft load", dueDate: "2026-12-29", priority: "Scheduled", done: false },
+        { id: 6, machineId: "M2", motorId: "M2A", task: "Lubricate conveyor drive bearings (quarterly)", dueDate: "2026-12-10", priority: "Completed", done: true }
+      ];
+      let nextTaskId = 7;
+
+      /* =========================
+         APP NAVIGATION & LOG STATE
+         ========================= */
+      let currentView = "home"; // home | machine | motor
+      let selectedMachineId = "M1";
+      let selectedMotorId = "M1A";
+      let expandedDrawerMachineId = "M1";
+      let isPaused = false;
+      const eventLogs = [];
+
+      /* =========================
+         HELPERS
+         ========================= */
+      function rand(min, max) { return Math.random() * (max - min) + min; }
+      function clamp(val, min, max) { return Math.min(max, Math.max(min, val)); }
+      function nowTimeStr() { return new Date().toLocaleTimeString([], { hour12: false }); }
+      function getMachine(id) { return machines.find((m) => m.id === id) || machines[0]; }
+      function getMotor(machineId, motorId) {
+        const m = getMachine(machineId);
+        return m.motors.find((mt) => mt.id === motorId) || m.motors[0];
+      }
+      function statusLabel(s) {
+        return s === "fault" ? "FAULT" : s === "error" ? "SENSOR ERROR" : s === "warning" ? "WARNING" : "HEALTHY";
+      }
+      function showToast(msg) {
+        const t = document.getElementById("toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        setTimeout(() => t.classList.remove("show"), 2000);
+      }
+
+      function addLog(machineId, motorId, status, msg) {
+        eventLogs.unshift({ time: nowTimeStr(), machineId, motorId, status, msg });
+        if (eventLogs.length > 60) eventLogs.pop();
+        if (currentView === "motor") renderEventLog();
+      }
+
+      /* =========================
+         CONDITION EVALUATION
+         ========================= */
+      function evaluateMotor(mt) {
+        const prev = mt.status;
+        if (mt.mode === "error" || mt.voltage === null || Number.isNaN(mt.current) || Number.isNaN(mt.vib)) {
+          mt.status = "error";
+          mt.reason = "Missing or invalid reading from INA219 / MPU6050.";
+        } else if (mt.current >= thresholds.currentFault) {
+          mt.status = "fault";
+          mt.reason = `Current ${mt.current.toFixed(2)}A ≥ fault limit (${thresholds.currentFault.toFixed(2)}A).`;
+        } else if (mt.vib >= thresholds.vibFault) {
+          mt.status = "fault";
+          mt.reason = `Vibration ${mt.vib.toFixed(2)}g ≥ fault limit (${thresholds.vibFault.toFixed(2)}g).`;
+        } else if (mt.temp >= thresholds.tempFault) {
+          mt.status = "fault";
+          mt.reason = `Temp ${mt.temp.toFixed(1)}°C ≥ fault limit (${thresholds.tempFault.toFixed(1)}°C).`;
+        } else if (mt.current >= thresholds.currentWarn) {
+          mt.status = "warning";
+          mt.reason = `Current ${mt.current.toFixed(2)}A ≥ warn limit (${thresholds.currentWarn.toFixed(2)}A).`;
+        } else if (mt.vib >= thresholds.vibWarn) {
+          mt.status = "warning";
+          mt.reason = `Vibration ${mt.vib.toFixed(2)}g ≥ warn limit (${thresholds.vibWarn.toFixed(2)}g).`;
+        } else if (mt.temp >= thresholds.tempWarn) {
+          mt.status = "warning";
+          mt.reason = `Temp ${mt.temp.toFixed(1)}°C ≥ warn limit (${thresholds.tempWarn.toFixed(1)}°C).`;
+        } else {
+          mt.status = "healthy";
+          mt.reason = "All readings within configured limits.";
+        }
+
+        if (prev !== mt.status) {
+          addLog(mt.machineId, mt.id, mt.status, `${statusLabel(prev)} → ${statusLabel(mt.status)}: ${mt.reason}`);
+        }
+      }
+
+      function getMachineSummary(m) {
+        let worst = "healthy";
+        const counts = { fault: 0, error: 0, warning: 0, healthy: 0 };
+        let lastSeenMs = 0;
+        m.motors.forEach((mt) => {
+          counts[mt.status] += 1;
+          if (STATUS_RANK[mt.status] > STATUS_RANK[worst]) worst = mt.status;
+          if (mt.lastSeenMs > lastSeenMs) lastSeenMs = mt.lastSeenMs;
+        });
+        const score = counts.fault * 100 + counts.error * 60 + counts.warning * 20;
+        return { worst, counts, lastSeenMs, score };
+      }
+
+      /* =========================
+         NAVIGATION HELPERS
+         ========================= */
+      function openDrawer() {
+        document.getElementById("sidebarDrawer").classList.add("open");
+        document.getElementById("drawerBackdrop").classList.add("open");
+        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "true");
+        document.body.classList.add("drawer-open");
+        renderDrawer();
+      }
+
+      function closeDrawer() {
+        document.getElementById("sidebarDrawer").classList.remove("open");
+        document.getElementById("drawerBackdrop").classList.remove("open");
+        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "false");
+        document.body.classList.remove("drawer-open");
+      }
+
+      function openHome() {
+        currentView = "home";
+        document.getElementById("viewHome").style.display = "block";
+        document.getElementById("viewMachine").style.display = "none";
+        document.getElementById("viewMotor").style.display = "none";
+        document.getElementById("activeSelectionLabel").textContent = "All 6 Machines • 18 Motors";
+        document.getElementById("navHint").textContent = "Ranking machines by fault & warning priority";
+        closeDrawer();
+        renderAll();
+      }
+
+      function openMachine(machineId) {
+        selectedMachineId = machineId;
+        expandedDrawerMachineId = machineId;
+        currentView = "machine";
+        document.getElementById("viewHome").style.display = "none";
+        document.getElementById("viewMachine").style.display = "block";
+        document.getElementById("viewMotor").style.display = "none";
+        document.getElementById("activeSelectionLabel").textContent = getMachine(machineId).name;
+        document.getElementById("navHint").textContent = `Viewing 3 motors inside ${getMachine(machineId).name}`;
+        renderAll();
+      }
+
+      function openMotor(machineId, motorId) {
+        selectedMachineId = machineId;
+        selectedMotorId = motorId;
+        expandedDrawerMachineId = machineId;
+        currentView = "motor";
+        document.getElementById("viewHome").style.display = "none";
+        document.getElementById("viewMachine").style.display = "none";
+        document.getElementById("viewMotor").style.display = "block";
+        document.getElementById("activeSelectionLabel").textContent = `${getMachine(machineId).name} › ${motorId}`;
+        document.getElementById("navHint").textContent = `Live telemetry for ${motorId}`;
+        closeDrawer();
+        renderAll();
+      }
+
+      /* =========================
+         RENDER: SUMMARY & DRAWER
+         ========================= */
+      function renderDrawer() {
+        const list = document.getElementById("drawerMachineList");
+        if (!list) return;
+        list.innerHTML = machines.map((m) => {
+          const s = getMachineSummary(m);
+          const isExpanded = expandedDrawerMachineId === m.id;
+          return `
+            <div class="drawer-machine ${isExpanded ? "expanded" : ""}">
+              <button type="button" class="drawer-machine-btn" data-toggle-m="${m.id}" aria-expanded="${isExpanded}">
+                <div class="drawer-machine-info">
+                  <span class="drawer-machine-name">${m.name}</span>
+                  <span class="drawer-machine-loc">${m.location}</span>
+                </div>
+                <div class="drawer-machine-right">
+                  <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
+                  <span class="drawer-chevron">&#9654;</span>
+                </div>
+              </button>
+              <div class="drawer-motors">
+                ${m.motors.map((mt, idx) => {
+                  const isActive = currentView === "motor" && selectedMotorId === mt.id;
+                  return `
+                    <button type="button" class="drawer-motor-btn ${isActive ? "active" : ""}" data-drawer-m="${m.id}" data-drawer-mt="${mt.id}">
+                      <span class="drawer-motor-left">
+                        <span class="drawer-motor-dot ${mt.status}"></span>
+                        <span>Motor ${idx + 1} (${mt.id})</span>
+                      </span>
+                      <span class="drawer-motor-status">${statusLabel(mt.status)}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        list.querySelectorAll("[data-toggle-m]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mId = btn.getAttribute("data-toggle-m");
+            expandedDrawerMachineId = expandedDrawerMachineId === mId ? null : mId;
+            renderDrawer();
+          });
+        });
+
+        list.querySelectorAll("[data-drawer-mt]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            openMotor(btn.getAttribute("data-drawer-m"), btn.getAttribute("data-drawer-mt"));
+          });
+        });
+      }
+
+      function renderSummaryAndDropdown() {
+        const totals = { fault: 0, error: 0, warning: 0, healthy: 0 };
+        machines.forEach((m) => m.motors.forEach((mt) => { totals[mt.status] += 1; }));
+
+        document.getElementById("sumMachines").textContent = machines.length;
+        document.getElementById("sumMotors").textContent = machines.length * 3;
+        document.getElementById("sumFault").textContent = totals.fault;
+        document.getElementById("sumError").textContent = totals.error;
+        document.getElementById("sumWarning").textContent = totals.warning;
+        document.getElementById("sumHealthy").textContent = totals.healthy;
+
+        renderDrawer();
+      }
+
+      /* =========================
+         RENDER: HOME VIEW
+         ========================= */
+      function renderHome() {
+        const container = document.getElementById("viewHome");
+        const activeAlerts = [];
+        machines.forEach((m) => {
+          m.motors.forEach((mt) => {
+            if (mt.status !== "healthy") activeAlerts.push({ m, mt });
+          });
+        });
+        activeAlerts.sort((a, b) => STATUS_RANK[b.mt.status] - STATUS_RANK[a.mt.status]);
+
+        const rankedMachines = [...machines].sort((a, b) => getMachineSummary(b).score - getMachineSummary(a).score);
+
+        const alertsHtml = activeAlerts.length
+          ? `<div class="alerts-banner">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                <strong style="font-size:0.86rem;">&#9888;&#65039; Active Warnings, Faults &amp; Sensor Errors (${activeAlerts.length})</strong>
+                <span style="font-size:0.74rem;color:var(--text-muted);">Click any alert to jump straight to that motor</span>
+              </div>
+              <div class="alerts-list">
+                ${activeAlerts.map(({ m, mt }) => `
+                  <div class="alert-chip" data-jump-m="${m.id}" data-jump-mt="${mt.id}">
+                    <div>
+                      <div class="alert-chip-title">${m.name} &bull; ${mt.name}</div>
+                      <div class="alert-chip-sub">${mt.reason}</div>
+                    </div>
+                    <span class="badge ${mt.status}">${statusLabel(mt.status)}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>`
+          : `<div class="alerts-banner all-clear"><strong style="font-size:0.86rem;color:var(--healthy);">&#10004; All 18 motors across 6 machines are operating normally.</strong></div>`;
+
+        const cardsHtml = rankedMachines.map((m, idx) => {
+          const s = getMachineSummary(m);
+          const secAgo = Math.floor((Date.now() - s.lastSeenMs) / 1000);
+          return `
+            <div class="machine-card status-${s.worst}" data-open-m="${m.id}">
+              <div class="machine-card-top">
+                <div>
+                  <span class="priority-rank">PRIORITY #${idx + 1}</span>
+                  <div class="machine-name">${m.name}</div>
+                  <div class="machine-loc">${m.location}</div>
+                </div>
+                <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
+              </div>
+              <div class="motor-breakdown">
+                ${m.motors.map((mt) => `
+                  <span class="mini-motor-pill">
+                    <span class="mini-dot ${mt.status}"></span>
+                    ${mt.id}: ${statusLabel(mt.status)}
+                  </span>
+                `).join("")}
+              </div>
+              <div class="machine-card-footer">
+                <span>Last seen: <strong>${secAgo}s ago</strong></span>
+                <span style="color:var(--accent);font-weight:700;">Open 3 Motors &rarr;</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        const maintRows = maintenanceTasks.map((t) => {
+          const badgeCls = t.done ? "completed" : t.priority === "Overdue" ? "overdue" : t.priority === "Due Soon" ? "due-soon" : "scheduled";
+          const badgeTxt = t.done ? "Completed" : t.priority;
+          return `
+            <tr class="${t.done ? "task-done" : ""}">
+              <td><strong>${t.machineId}</strong> / ${t.motorId}</td>
+              <td>${t.task}</td>
+              <td style="font-family:var(--mono);font-size:0.76rem;">${t.dueDate}</td>
+              <td><span class="badge ${badgeCls}">${badgeTxt}</span></td>
+              <td>
+                <button type="button" class="btn-sm" data-toggle-task="${t.id}">
+                  ${t.done ? "&#8634; Undo" : "&#10004; Mark Done"}
+                </button>
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        const motorOptions = machines.flatMap((m) =>
+          m.motors.map((mt) => `<option value="${m.id}|${mt.id}">${m.name} — ${mt.name}</option>`)
+        ).join("");
+
+        container.innerHTML = `
+          ${alertsHtml}
+          <section class="panel" id="maintenanceSection">
+            <div class="section-header" style="margin-top:0;">
+              <h2>&#128197; Scheduled Maintenance</h2>
+              <span>${maintenanceTasks.filter((t) => !t.done).length} open tasks across fleet</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Machine / Motor</th>
+                    <th>Task Description</th>
+                    <th>Due Date</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>${maintRows}</tbody>
+              </table>
+            </div>
+            <form class="add-task-form" id="addTaskForm">
+              <select class="form-select" id="newTaskTarget" required>${motorOptions}</select>
+              <input type="text" id="newTaskDesc" placeholder="Add maintenance task (e.g., Check bearing lubrication)" required />
+              <input type="date" id="newTaskDate" value="2026-12-30" required />
+              <select class="form-select" id="newTaskPriority">
+                <option value="Scheduled">Scheduled</option>
+                <option value="Due Soon">Due Soon</option>
+                <option value="Overdue">Overdue</option>
+              </select>
+              <button type="submit" class="btn-primary">+ Add Task</button>
+            </form>
+          </section>
+
+          <div class="section-header">
+            <h2>Machines Needing Attention Most</h2>
+            <span>Sorted automatically: Fault &rarr; Sensor Error &rarr; Warning &rarr; Healthy</span>
+          </div>
+          <section class="priority-grid">${cardsHtml}</section>
+        `;
+
+        container.querySelectorAll("[data-open-m]").forEach((el) => {
+          el.addEventListener("click", () => openMachine(el.getAttribute("data-open-m")));
+        });
+        container.querySelectorAll("[data-jump-m]").forEach((el) => {
+          el.addEventListener("click", () => openMotor(el.getAttribute("data-jump-m"), el.getAttribute("data-jump-mt")));
+        });
+        container.querySelectorAll("[data-toggle-task]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = Number(btn.getAttribute("data-toggle-task"));
+            const task = maintenanceTasks.find((t) => t.id === id);
+            if (task) {
+              task.done = !task.done;
+              showToast(task.done ? "Task marked completed" : "Task reopened");
+              renderHome();
+            }
+          });
+        });
+        document.getElementById("addTaskForm").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const [machineId, motorId] = document.getElementById("newTaskTarget").value.split("|");
+          const task = document.getElementById("newTaskDesc").value.trim();
+          const dueDate = document.getElementById("newTaskDate").value;
+          const priority = document.getElementById("newTaskPriority").value;
+          if (!task) return;
+          maintenanceTasks.unshift({ id: nextTaskId++, machineId, motorId, task, dueDate, priority, done: false });
+          showToast("Scheduled maintenance task added");
+          renderHome();
+        });
+      }
+
+      /* =========================
+         RENDER: MACHINE VIEW (3 MOTORS)
+         ========================= */
+      function renderMachineView() {
+        const m = getMachine(selectedMachineId);
+        const s = getMachineSummary(m);
+        const container = document.getElementById("viewMachine");
+
+        container.innerHTML = `
+          <div class="breadcrumb">
+            <a id="bcHome1">Home</a> <span>/</span> <span class="current">${m.name}</span>
+          </div>
+          <section class="panel" style="margin-bottom:16px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+              <div>
+                <h2 style="font-size:1.3rem;font-weight:800;display:flex;align-items:center;gap:10px;">
+                  ${m.name} <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
+                </h2>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin-top:3px;">${m.location} &bull; 3 monitored motors</p>
+              </div>
+              <button type="button" id="btnBackHome">&larr; Back to Priority Overview</button>
+            </div>
+          </section>
+
+          <div class="section-header">
+            <h2>Motors in ${m.name}</h2>
+            <span>Click any motor card to open live charts, thresholds &amp; ESP32 JSON</span>
+          </div>
+          <section class="motors-grid">
+            ${m.motors.map((mt) => {
+              const secAgo = Math.floor((Date.now() - mt.lastSeenMs) / 1000);
+              const isStale = mt.offline || secAgo >= STALE_SEC;
+              return `
+                <div class="motor-card" data-open-mt="${mt.id}">
+                  <div class="motor-card-head">
+                    <div>
+                      <div style="font-size:1.02rem;font-weight:800;">${mt.name}</div>
+                      <div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px;">${mt.reason}</div>
+                    </div>
+                    <span class="badge ${mt.status}">${statusLabel(mt.status)}</span>
+                  </div>
+                  <div class="mini-metrics">
+                    <div class="mini-metric"><div class="m-label">Volt</div><div class="m-val">${mt.voltage === null ? "ERR" : mt.voltage.toFixed(1) + "V"}</div></div>
+                    <div class="mini-metric"><div class="m-label">Curr</div><div class="m-val">${Number.isNaN(mt.current) ? "ERR" : mt.current.toFixed(2) + "A"}</div></div>
+                    <div class="mini-metric"><div class="m-label">Vib</div><div class="m-val">${Number.isNaN(mt.vib) ? "ERR" : mt.vib.toFixed(2) + "g"}</div></div>
+                    <div class="mini-metric"><div class="m-label">Temp</div><div class="m-val">${mt.temp.toFixed(1)}°</div></div>
+                    <div class="mini-metric"><div class="m-label">PWM</div><div class="m-val">${mt.pwm}%</div></div>
+                  </div>
+                  <div class="machine-card-footer">
+                    <span>${isStale ? '<strong style="color:var(--warning);">⚠ Stale (' + secAgo + 's ago)</strong>' : "Seq #" + mt.seq + " • " + secAgo + "s ago"}</span>
+                    <span style="color:var(--accent);font-weight:700;">Inspect Motor &rarr;</span>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </section>
+        `;
+
+        document.getElementById("bcHome1").addEventListener("click", openHome);
+        document.getElementById("btnBackHome").addEventListener("click", openHome);
+        container.querySelectorAll("[data-open-mt]").forEach((card) => {
+          card.addEventListener("click", () => openMotor(m.id, card.getAttribute("data-open-mt")));
+        });
+      }
+
+      /* =========================
+         RENDER: MOTOR DETAIL VIEW
+         ========================= */
+      function renderMotorView() {
+        const m = getMachine(selectedMachineId);
+        const mt = getMotor(selectedMachineId, selectedMotorId);
+        const secAgo = Math.floor((Date.now() - mt.lastSeenMs) / 1000);
+        const isStale = mt.offline || secAgo >= STALE_SEC;
+
+        document.getElementById("motorBreadcrumb").innerHTML =
+          `<a id="bcHome2">Home</a> <span>/</span> <a id="bcMach">${m.name}</a> <span>/</span> <span class="current">${mt.name}</span>`;
+        document.getElementById("bcHome2").addEventListener("click", openHome);
+        document.getElementById("bcMach").addEventListener("click", () => openMachine(m.id));
+
+        document.getElementById("detailMotorName").textContent = `${m.name} — ${mt.name}`;
+        const badge = document.getElementById("detailBadge");
+        badge.className = `badge ${mt.status}`;
+        badge.textContent = statusLabel(mt.status);
+        document.getElementById("detailStaleBadge").style.display = isStale ? "inline-flex" : "none";
+        document.getElementById("detailMeta").textContent = `Machine ID: ${m.id} • Motor ID: ${mt.id} • ${m.location}`;
+        document.getElementById("detailLastSeen").textContent = `${secAgo}s ago`;
+        document.getElementById("detailReason").textContent = mt.reason;
+
+        document.getElementById("kpiVoltage").textContent = mt.voltage === null ? "ERR" : mt.voltage.toFixed(2);
+        document.getElementById("kpiCurrent").textContent = Number.isNaN(mt.current) ? "ERR" : mt.current.toFixed(2);
+        document.getElementById("kpiVib").textContent = Number.isNaN(mt.vib) ? "ERR" : mt.vib.toFixed(2);
+        document.getElementById("kpiTemp").textContent = mt.temp.toFixed(1);
+        document.getElementById("kpiPwm").textContent = mt.pwm;
+        document.getElementById("pwmBar").style.width = `${mt.pwm}%`;
+        document.getElementById("kpiLink").textContent = isStale ? "STALE" : "ONLINE";
+        document.getElementById("kpiLink").style.color = isStale ? "var(--warning)" : "var(--healthy)";
+        document.getElementById("kpiSeq").textContent = `Seq #${mt.seq}`;
+
+        document.getElementById("kpiCurrentNote").textContent = `Warn ≥ ${thresholds.currentWarn.toFixed(2)}A • Fault ≥ ${thresholds.currentFault.toFixed(2)}A`;
+        document.getElementById("kpiVibNote").textContent = `Warn ≥ ${thresholds.vibWarn.toFixed(2)}g • Fault ≥ ${thresholds.vibFault.toFixed(2)}g`;
+        document.getElementById("kpiTempNote").textContent = `Warn ≥ ${thresholds.tempWarn.toFixed(1)}°C • Fault ≥ ${thresholds.tempFault.toFixed(1)}°C`;
+
+        const staleBtn = document.getElementById("btnSimStale");
+        staleBtn.classList.toggle("active-stale", mt.offline);
+        staleBtn.textContent = mt.offline ? "📡 Restore Online" : "📡 Toggle Stale";
+
+        const mtTasks = maintenanceTasks.filter((t) => t.motorId === mt.id);
+        document.getElementById("motorMaintBox").innerHTML = mtTasks.length
+          ? `<strong>Scheduled Maintenance:</strong><br>` + mtTasks.map((t) =>
+              `<div style="margin-top:4px;color:var(--text-muted);">&bull; ${t.task} (${t.dueDate}) — <strong>${t.done ? "Done" : t.priority}</strong></div>`
+            ).join("")
+          : `<span style="color:var(--text-muted);">No maintenance tasks scheduled for ${mt.id}.</span>`;
+
+        const payload = {
+          machine_id: m.id,
+          motor_id: mt.id,
+          seq: mt.seq,
+          voltage_v: mt.voltage === null ? null : Number(mt.voltage.toFixed(2)),
+          current_a: Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)),
+          vib_g: Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)),
+          ambient_temp_c: Number(mt.temp.toFixed(1)),
+          speed_pct: mt.pwm,
+          status: statusLabel(mt.status),
+          timestamp: new Date().toISOString()
+        };
+        document.getElementById("jsonPreview").textContent = JSON.stringify(payload, null, 2);
+
+        renderEventLog();
+        drawLineChart(document.getElementById("currentChart"), mt.histCurr, { color: "#38bdf8", maxY: Math.max(1.8, thresholds.currentFault + 0.3), warn: thresholds.currentWarn, fault: thresholds.currentFault });
+        drawLineChart(document.getElementById("vibChart"), mt.histVib, { color: "#2dd4bf", maxY: Math.max(1.0, thresholds.vibFault + 0.3), warn: thresholds.vibWarn, fault: thresholds.vibFault });
+        drawLineChart(document.getElementById("tempChart"), mt.histTemp, { color: "#fb923c", maxY: Math.max(50, thresholds.tempFault + 6), warn: thresholds.tempWarn, fault: thresholds.tempFault });
+      }
+
+      function renderEventLog() {
+        const el = document.getElementById("eventLog");
+        const filtered = eventLogs.filter((l) => l.motorId === selectedMotorId || l.motorId === "SYS");
+        el.innerHTML = filtered.length
+          ? filtered.map((item) => `
+              <div class="log-item ${item.status}">
+                <span class="log-time">${item.time}</span>
+                <span><strong>[${item.motorId}]</strong> ${item.msg}</span>
+              </div>
+            `).join("")
+          : `<div style="font-size:0.74rem;color:var(--text-muted);padding:6px;">No transitions logged for ${selectedMotorId} yet.</div>`;
+      }
+
+      /* =========================
+         RESPONSIVE CANVAS CHARTS
+         ========================= */
+      function drawLineChart(canvas, data, opt) {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(220, rect.width);
+        const h = Math.max(140, rect.height);
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+
+        const styles = getComputedStyle(document.documentElement);
+        const gridColor = styles.getPropertyValue("--border").trim();
+        const textColor = styles.getPropertyValue("--text-muted").trim();
+        const warnColor = styles.getPropertyValue("--warning").trim();
+        const faultColor = styles.getPropertyValue("--fault").trim();
+
+        const padL = 38, padR = 10, padT = 12, padB = 18;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+        const toY = (v) => padT + plotH - (clamp(v, 0, opt.maxY) / opt.maxY) * plotH;
+        const toX = (i) => padL + (i / Math.max(1, MAX_HISTORY - 1)) * plotW;
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = gridColor; ctx.lineWidth = 1;
+        ctx.fillStyle = textColor; ctx.font = "10px -apple-system, sans-serif";
+        ctx.textAlign = "right"; ctx.textBaseline = "middle";
+        for (let i = 0; i <= 4; i++) {
+          const val = (opt.maxY / 4) * i;
+          const y = toY(val);
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+          ctx.fillText(val.toFixed(1), padL - 5, y);
+        }
+
+        const drawDash = (val, color) => {
+          if (val > opt.maxY) return;
+          ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]);
+          ctx.beginPath(); ctx.moveTo(padL, toY(val)); ctx.lineTo(w - padR, toY(val)); ctx.stroke();
+          ctx.restore();
+        };
+        drawDash(opt.warn, warnColor);
+        drawDash(opt.fault, faultColor);
+
+        ctx.strokeStyle = opt.color; ctx.lineWidth = 2.2; ctx.lineJoin = "round"; ctx.beginPath();
+        let active = false;
+        const offset = MAX_HISTORY - data.length;
+        data.forEach((v, i) => {
+          if (v === null || Number.isNaN(v)) { active = false; return; }
+          const x = toX(i + offset), y = toY(v);
+          if (!active) { ctx.moveTo(x, y); active = true; } else { ctx.lineTo(x, y); }
+        });
+        ctx.stroke();
+      }
+
+      /* =========================
+         SIMULATION TICK
+         ========================= */
+      function stepSimulation() {
+        if (isPaused) return;
+        machines.forEach((m) => {
+          m.motors.forEach((mt) => {
+            if (mt.offline) return;
+            mt.seq += 1;
+            mt.lastSeenMs = Date.now();
+
+            if (mt.mode === "healthy") {
+              mt.voltage = clamp(7.4 + rand(-0.1, 0.1), 6.9, 8.1);
+              mt.current = clamp(0.45 + rand(-0.07, 0.07), 0.28, 0.65);
+              mt.vib = clamp(0.17 + rand(-0.04, 0.04), 0.08, 0.26);
+              mt.temp = clamp(27.8 + rand(-0.4, 0.4), 25.0, 32.0);
+              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 55, 80));
+            } else if (mt.mode === "warn_curr") {
+              mt.voltage = clamp(7.15 + rand(-0.1, 0.1), 6.6, 7.6);
+              mt.current = clamp(Math.max(thresholds.currentWarn + 0.08, 0.92) + rand(-0.04, 0.05), 0.5, 1.5);
+              mt.vib = clamp(0.24 + rand(-0.04, 0.04), 0.12, 0.34);
+              mt.temp = clamp(32.5 + rand(-0.3, 0.4), 28.0, 35.8);
+              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 68, 86));
+            } else if (mt.mode === "warn_vib") {
+              mt.voltage = clamp(7.25 + rand(-0.1, 0.1), 6.8, 7.7);
+              mt.current = clamp(0.62 + rand(-0.05, 0.05), 0.4, 0.78);
+              mt.vib = clamp(Math.max(thresholds.vibWarn + 0.07, 0.44) + rand(-0.03, 0.04), 0.2, 0.58);
+              mt.temp = clamp(31.8 + rand(-0.3, 0.4), 28.0, 35.5);
+              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 66, 84));
+            } else if (mt.mode === "fault") {
+              mt.voltage = clamp(6.8 + rand(-0.15, 0.15), 6.0, 7.3);
+              mt.current = clamp(Math.max(thresholds.currentFault + 0.1, 1.32) + rand(-0.05, 0.08), 0.8, 1.7);
+              mt.vib = clamp(Math.max(thresholds.vibFault + 0.1, 0.72) + rand(-0.05, 0.08), 0.45, 1.15);
+              mt.temp = clamp(39.4 + rand(-0.4, 0.5), 34.0, 44.5);
+              mt.pwm = Math.round(clamp(mt.pwm + rand(-3, 3), 75, 96));
+            } else if (mt.mode === "error") {
+              mt.voltage = null; mt.current = NaN; mt.vib = NaN;
+            }
+
+            evaluateMotor(mt);
+            mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
+            mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
+            mt.histTemp.push(Number(mt.temp.toFixed(1)));
+            if (mt.histCurr.length > MAX_HISTORY) mt.histCurr.shift();
+            if (mt.histVib.length > MAX_HISTORY) mt.histVib.shift();
+            if (mt.histTemp.length > MAX_HISTORY) mt.histTemp.shift();
+          });
+        });
+        renderAll();
+      }
+
+      function renderAll() {
+        renderSummaryAndDropdown();
+        if (currentView === "home") renderHome();
+        else if (currentView === "machine") renderMachineView();
+        else renderMotorView();
+      }
+
+      /* =========================
+         EVENT BINDINGS
+         ========================= */
+      document.getElementById("brandHomeBtn").addEventListener("click", openHome);
+      document.getElementById("btnHome").addEventListener("click", openHome);
+      document.getElementById("btnJumpMaint").addEventListener("click", () => {
+        if (currentView !== "home") openHome();
+        const sec = document.getElementById("maintenanceSection");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      document.getElementById("hamburgerBtn").addEventListener("click", openDrawer);
+      document.getElementById("drawerCloseBtn").addEventListener("click", closeDrawer);
+      document.getElementById("drawerBackdrop").addEventListener("click", closeDrawer);
+      document.getElementById("drawerHomeBtn").addEventListener("click", openHome);
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeDrawer();
+      });
+
+      document.getElementById("togglePauseBtn").addEventListener("click", () => {
+        isPaused = !isPaused;
+        document.getElementById("connPill").classList.toggle("paused", isPaused);
+        document.getElementById("connText").textContent = isPaused ? "Paused" : "Stream Live";
+        document.getElementById("togglePauseBtn").innerHTML = isPaused ? "&#9654; Resume" : "&#10074;&#10074; Pause";
+      });
+
+      document.getElementById("toggleThemeBtn").addEventListener("click", () => {
+        const html = document.documentElement;
+        const isDark = html.getAttribute("data-theme") === "dark";
+        html.setAttribute("data-theme", isDark ? "light" : "dark");
+        document.getElementById("toggleThemeBtn").innerHTML = isDark ? "&#127769; Dark" : "&#9728;&#65039; Light";
+        if (currentView === "motor") renderMotorView();
+      });
+
+      // Threshold sliders
+      const sliders = ["currWarnSlider", "currFaultSlider", "vibWarnSlider", "vibFaultSlider", "tempWarnSlider", "tempFaultSlider"];
+      sliders.forEach((id) => {
+        document.getElementById(id).addEventListener("input", () => {
+          thresholds.currentWarn = parseFloat(document.getElementById("currWarnSlider").value);
+          thresholds.currentFault = Math.max(parseFloat(document.getElementById("currFaultSlider").value), thresholds.currentWarn + 0.05);
+          document.getElementById("currFaultSlider").value = thresholds.currentFault.toFixed(2);
+
+          thresholds.vibWarn = parseFloat(document.getElementById("vibWarnSlider").value);
+          thresholds.vibFault = Math.max(parseFloat(document.getElementById("vibFaultSlider").value), thresholds.vibWarn + 0.05);
+          document.getElementById("vibFaultSlider").value = thresholds.vibFault.toFixed(2);
+
+          thresholds.tempWarn = parseFloat(document.getElementById("tempWarnSlider").value);
+          thresholds.tempFault = Math.max(parseFloat(document.getElementById("tempFaultSlider").value), thresholds.tempWarn + 1.0);
+          document.getElementById("tempFaultSlider").value = thresholds.tempFault.toFixed(1);
+
+          document.getElementById("lblCurrWarn").textContent = `${thresholds.currentWarn.toFixed(2)} A`;
+          document.getElementById("lblCurrFault").textContent = `${thresholds.currentFault.toFixed(2)} A`;
+          document.getElementById("lblVibWarn").textContent = `${thresholds.vibWarn.toFixed(2)} g`;
+          document.getElementById("lblVibFault").textContent = `${thresholds.vibFault.toFixed(2)} g`;
+          document.getElementById("lblTempWarn").textContent = `${thresholds.tempWarn.toFixed(1)} °C`;
+          document.getElementById("lblTempFault").textContent = `${thresholds.tempFault.toFixed(1)} °C`;
+
+          machines.forEach((m) => m.motors.forEach(evaluateMotor));
+          renderAll();
+        });
+      });
+
+      // Examiner demo buttons
+      function setMotorMode(mode, label) {
+        const mt = getMotor(selectedMachineId, selectedMotorId);
+        mt.mode = mode;
+        mt.offline = false;
+        addLog(mt.machineId, mt.id, mode === "warn_curr" || mode === "warn_vib" ? "warning" : mode, `Demo: ${label}`);
+        stepSimulation();
+      }
+      document.getElementById("btnSimHealthy").addEventListener("click", () => setMotorMode("healthy", "Normal / Healthy"));
+      document.getElementById("btnSimWarnCurr").addEventListener("click", () => setMotorMode("warn_curr", "Warning (High Current)"));
+      document.getElementById("btnSimWarnVib").addEventListener("click", () => setMotorMode("warn_vib", "Warning (High Vibration)"));
+      document.getElementById("btnSimFault").addEventListener("click", () => setMotorMode("fault", "Fault (Overload)"));
+      document.getElementById("btnSimError").addEventListener("click", () => setMotorMode("error", "Sensor Error"));
+      document.getElementById("btnSimStale").addEventListener("click", () => {
+        const mt = getMotor(selectedMachineId, selectedMotorId);
+        mt.offline = !mt.offline;
+        if (mt.offline) mt.lastSeenMs = Date.now() - (STALE_SEC + 3) * 1000;
+        else mt.lastSeenMs = Date.now();
+        addLog(mt.machineId, mt.id, mt.offline ? "warning" : "healthy", mt.offline ? "Simulated offline / stale link" : "Link restored");
+        renderAll();
+      });
+
+      document.getElementById("btnClearLog").addEventListener("click", () => {
+        eventLogs.length = 0;
+        renderEventLog();
+      });
+
+      document.getElementById("btnCopyJson").addEventListener("click", () => {
+        const ta = document.createElement("textarea");
+        ta.value = document.getElementById("jsonPreview").textContent;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); showToast("ESP32 JSON payload copied!"); }
+        catch (e) { showToast("Copy failed — select manually"); }
+        document.body.removeChild(ta);
+      });
+
+      window.addEventListener("resize", () => {
+        if (currentView === "motor") renderMotorView();
+      });
+
+      /* =========================
+         BOOTSTRAP
+         ========================= */
+      machines.forEach((m) => m.motors.forEach(evaluateMotor));
+      renderAll();
+      setInterval(() => {
+        document.getElementById("liveClock").textContent = nowTimeStr();
+      }, 1000);
+      setInterval(stepSimulation, 1800);
+    })();
+  </script>
+</body>
+</html>
