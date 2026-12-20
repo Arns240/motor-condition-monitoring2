@@ -1324,6 +1324,10 @@
         tempFault: 42.0
       };
 
+      function rand(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
       /* =========================
          6 MACHINES × 3 MOTORS DATA
          ========================= */
@@ -1395,623 +1399,117 @@
       let expandedDrawerMachineId = "M1";
       let isPaused = false;
       let useFirebase = false;
+      let firebaseStream = null;
       const FIREBASE_DB_URL = "https://motor-condition-monitoring2-default-rtdb.firebaseio.com";
       const eventLogs = [];
 
       /* =========================
-         HELPERS
+         LIVE FIREBASE STREAMING (SSE)
          ========================= */
-      function rand(min, max) { return Math.random() * (max - min) + min; }
-      function clamp(val, min, max) { return Math.min(max, Math.max(min, val)); }
-      function nowTimeStr() { return new Date().toLocaleTimeString([], { hour12: false }); }
-      function getMachine(id) { return machines.find((m) => m.id === id) || machines[0]; }
-      function getMotor(machineId, motorId) {
-        const m = getMachine(machineId);
-        return m.motors.find((mt) => mt.id === motorId) || m.motors[0];
-      }
-      function statusLabel(s) {
-        return s === "fault" ? "FAULT" : s === "error" ? "SENSOR ERROR" : s === "warning" ? "WARNING" : "HEALTHY";
-      }
-      function showToast(msg) {
-        const t = document.getElementById("toast");
-        t.textContent = msg;
-        t.classList.add("show");
-        setTimeout(() => t.classList.remove("show"), 2000);
+      function applyFirebaseMotorPayload(mId, mtId, live) {
+        if (!live || typeof live !== "object") return;
+        const machine = machines.find((x) => x.id === mId);
+        if (!machine) return;
+        const mt = machine.motors.find((x) => x.id === mtId);
+        if (!mt) return;
+
+        mt.seq = live.seq ?? mt.seq;
+        mt.voltage = live.voltage_v === null || live.voltage_v === undefined ? null : Number(live.voltage_v);
+        mt.current = live.current_a === null || live.current_a === undefined ? NaN : Number(live.current_a);
+        mt.vib = live.vib_g === null || live.vib_g === undefined ? NaN : Number(live.vib_g);
+        mt.temp = live.ambient_temp_c !== undefined && live.ambient_temp_c !== null ? Number(live.ambient_temp_c) : mt.temp;
+        mt.pwm = live.speed_pct !== undefined && live.speed_pct !== null ? Number(live.speed_pct) : mt.pwm;
+        mt.offline = false;
+        mt.lastSeenMs = Date.now();
+
+        evaluateMotor(mt);
+        mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
+        mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
+        mt.histTemp.push(Number(mt.temp.toFixed(1)));
+        if (mt.histCurr.length > MAX_HISTORY) mt.histCurr.shift();
+        if (mt.histVib.length > MAX_HISTORY) mt.histVib.shift();
+        if (mt.histTemp.length > MAX_HISTORY) mt.histTemp.shift();
       }
 
-      function addLog(machineId, motorId, status, msg) {
-        eventLogs.unshift({ time: nowTimeStr(), machineId, motorId, status, msg });
-        if (eventLogs.length > 60) eventLogs.pop();
-        if (currentView === "motor") renderEventLog();
-      }
+      function applyFirebasePatch(path, data) {
+        const clean = (path || "/").replace(/^\/+|\/+$/g, "");
+        const parts = clean ? clean.split("/") : [];
 
-      /* =========================
-         CONDITION EVALUATION
-         ========================= */
-      function evaluateMotor(mt) {
-        const prev = mt.status;
-        if (mt.mode === "error" || mt.voltage === null || Number.isNaN(mt.current) || Number.isNaN(mt.vib)) {
-          mt.status = "error";
-          mt.reason = "Missing or invalid reading from INA219 / MPU6050.";
-        } else if (mt.current >= thresholds.currentFault) {
-          mt.status = "fault";
-          mt.reason = `Current ${mt.current.toFixed(2)}A ≥ fault limit (${thresholds.currentFault.toFixed(2)}A).`;
-        } else if (mt.vib >= thresholds.vibFault) {
-          mt.status = "fault";
-          mt.reason = `Vibration ${mt.vib.toFixed(2)}g ≥ fault limit (${thresholds.vibFault.toFixed(2)}g).`;
-        } else if (mt.temp >= thresholds.tempFault) {
-          mt.status = "fault";
-          mt.reason = `Temp ${mt.temp.toFixed(1)}°C ≥ fault limit (${thresholds.tempFault.toFixed(1)}°C).`;
-        } else if (mt.current >= thresholds.currentWarn) {
-          mt.status = "warning";
-          mt.reason = `Current ${mt.current.toFixed(2)}A ≥ warn limit (${thresholds.currentWarn.toFixed(2)}A).`;
-        } else if (mt.vib >= thresholds.vibWarn) {
-          mt.status = "warning";
-          mt.reason = `Vibration ${mt.vib.toFixed(2)}g ≥ warn limit (${thresholds.vibWarn.toFixed(2)}g).`;
-        } else if (mt.temp >= thresholds.tempWarn) {
-          mt.status = "warning";
-          mt.reason = `Temp ${mt.temp.toFixed(1)}°C ≥ warn limit (${thresholds.tempWarn.toFixed(1)}°C).`;
-        } else {
-          mt.status = "healthy";
-          mt.reason = "All readings within configured limits.";
-        }
-
-        if (prev !== mt.status) {
-          addLog(mt.machineId, mt.id, mt.status, `${statusLabel(prev)} → ${statusLabel(mt.status)}: ${mt.reason}`);
+        if (parts.length === 0) {
+          if (data && data.machines) {
+            Object.keys(data.machines).forEach((mId) => {
+              const motors = data.machines[mId] && data.machines[mId].motors;
+              if (!motors) return;
+              Object.keys(motors).forEach((mtId) => applyFirebaseMotorPayload(mId, mtId, motors[mtId]));
+            });
+          }
+        } else if (parts[0] === "machines" && parts.length === 1 && data) {
+          Object.keys(data).forEach((mId) => {
+            const motors = data[mId] && data[mId].motors;
+            if (!motors) return;
+            Object.keys(motors).forEach((mtId) => applyFirebaseMotorPayload(mId, mtId, motors[mtId]));
+          });
+        } else if (parts[0] === "machines" && parts.length === 2 && data && data.motors) {
+          Object.keys(data.motors).forEach((mtId) => applyFirebaseMotorPayload(parts[1], mtId, data.motors[mtId]));
+        } else if (parts[0] === "machines" && parts.length === 3 && parts[2] === "motors" && data) {
+          Object.keys(data).forEach((mtId) => applyFirebaseMotorPayload(parts[1], mtId, data[mtId]));
+        } else if (parts[0] === "machines" && parts.length === 4 && parts[2] === "motors") {
+          applyFirebaseMotorPayload(parts[1], parts[3], data);
         }
       }
 
-      function getMachineSummary(m) {
-        let worst = "healthy";
-        const counts = { fault: 0, error: 0, warning: 0, healthy: 0 };
-        let lastSeenMs = 0;
-        m.motors.forEach((mt) => {
-          counts[mt.status] += 1;
-          if (STATUS_RANK[mt.status] > STATUS_RANK[worst]) worst = mt.status;
-          if (mt.lastSeenMs > lastSeenMs) lastSeenMs = mt.lastSeenMs;
-        });
-        const score = counts.fault * 100 + counts.error * 60 + counts.warning * 20;
-        return { worst, counts, lastSeenMs, score };
+      function stopFirebaseStream() {
+        if (firebaseStream) {
+          firebaseStream.close();
+          firebaseStream = null;
+        }
       }
 
-      /* =========================
-         NAVIGATION HELPERS
-         ========================= */
-      function openDrawer() {
-        document.getElementById("sidebarDrawer").classList.add("open");
-        document.getElementById("drawerBackdrop").classList.add("open");
-        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "true");
-        document.body.classList.add("drawer-open");
-        renderDrawer();
-      }
+      function startFirebaseStream() {
+        stopFirebaseStream();
+        try {
+          const streamUrl = `${FIREBASE_DB_URL}/machines.json`;
+          const es = new EventSource(streamUrl);
+          firebaseStream = es;
 
-      function closeDrawer() {
-        document.getElementById("sidebarDrawer").classList.remove("open");
-        document.getElementById("drawerBackdrop").classList.remove("open");
-        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "false");
-        document.body.classList.remove("drawer-open");
-      }
-
-      function openHome() {
-        currentView = "home";
-        document.getElementById("viewHome").style.display = "block";
-        document.getElementById("viewMachine").style.display = "none";
-        document.getElementById("viewMotor").style.display = "none";
-        document.getElementById("activeSelectionLabel").textContent = "All 6 Machines • 18 Motors";
-        document.getElementById("navHint").textContent = "Ranking machines by fault & warning priority";
-        closeDrawer();
-        renderAll();
-      }
-
-      function openMachine(machineId) {
-        selectedMachineId = machineId;
-        expandedDrawerMachineId = machineId;
-        currentView = "machine";
-        document.getElementById("viewHome").style.display = "none";
-        document.getElementById("viewMachine").style.display = "block";
-        document.getElementById("viewMotor").style.display = "none";
-        document.getElementById("activeSelectionLabel").textContent = getMachine(machineId).name;
-        document.getElementById("navHint").textContent = `Viewing 3 motors inside ${getMachine(machineId).name}`;
-        renderAll();
-      }
-
-      function openMotor(machineId, motorId) {
-        selectedMachineId = machineId;
-        selectedMotorId = motorId;
-        expandedDrawerMachineId = machineId;
-        currentView = "motor";
-        document.getElementById("viewHome").style.display = "none";
-        document.getElementById("viewMachine").style.display = "none";
-        document.getElementById("viewMotor").style.display = "block";
-        document.getElementById("activeSelectionLabel").textContent = `${getMachine(machineId).name} › ${motorId}`;
-        document.getElementById("navHint").textContent = `Live telemetry for ${motorId}`;
-        closeDrawer();
-        renderAll();
-      }
-
-      /* =========================
-         RENDER: SUMMARY & DRAWER
-         ========================= */
-      function renderDrawer() {
-        const list = document.getElementById("drawerMachineList");
-        if (!list) return;
-        list.innerHTML = machines.map((m) => {
-          const s = getMachineSummary(m);
-          const isExpanded = expandedDrawerMachineId === m.id;
-          return `
-            <div class="drawer-machine ${isExpanded ? "expanded" : ""}">
-              <button type="button" class="drawer-machine-btn" data-toggle-m="${m.id}" aria-expanded="${isExpanded}">
-                <div class="drawer-machine-info">
-                  <span class="drawer-machine-name">${m.name}</span>
-                  <span class="drawer-machine-loc">${m.location}</span>
-                </div>
-                <div class="drawer-machine-right">
-                  <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
-                  <span class="drawer-chevron">&#9654;</span>
-                </div>
-              </button>
-              <div class="drawer-motors">
-                ${m.motors.map((mt, idx) => {
-                  const isActive = currentView === "motor" && selectedMotorId === mt.id;
-                  return `
-                    <button type="button" class="drawer-motor-btn ${isActive ? "active" : ""}" data-drawer-m="${m.id}" data-drawer-mt="${mt.id}">
-                      <span class="drawer-motor-left">
-                        <span class="drawer-motor-dot ${mt.status}"></span>
-                        <span>Motor ${idx + 1} (${mt.id})</span>
-                      </span>
-                      <span class="drawer-motor-status">${statusLabel(mt.status)}</span>
-                    </button>
-                  `;
-                }).join("")}
-              </div>
-            </div>
-          `;
-        }).join("");
-
-        list.querySelectorAll("[data-toggle-m]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const mId = btn.getAttribute("data-toggle-m");
-            expandedDrawerMachineId = expandedDrawerMachineId === mId ? null : mId;
-            renderDrawer();
-          });
-        });
-
-        list.querySelectorAll("[data-drawer-mt]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            openMotor(btn.getAttribute("data-drawer-m"), btn.getAttribute("data-drawer-mt"));
-          });
-        });
-      }
-
-      function renderSummaryAndDropdown() {
-        const totals = { fault: 0, error: 0, warning: 0, healthy: 0 };
-        machines.forEach((m) => m.motors.forEach((mt) => { totals[mt.status] += 1; }));
-
-        document.getElementById("sumMachines").textContent = machines.length;
-        document.getElementById("sumMotors").textContent = machines.length * 3;
-        document.getElementById("sumFault").textContent = totals.fault;
-        document.getElementById("sumError").textContent = totals.error;
-        document.getElementById("sumWarning").textContent = totals.warning;
-        document.getElementById("sumHealthy").textContent = totals.healthy;
-
-        renderDrawer();
-      }
-
-      /* =========================
-         RENDER: HOME VIEW
-         ========================= */
-      function renderHome() {
-        const container = document.getElementById("viewHome");
-        const activeAlerts = [];
-        machines.forEach((m) => {
-          m.motors.forEach((mt) => {
-            if (mt.status !== "healthy") activeAlerts.push({ m, mt });
-          });
-        });
-        activeAlerts.sort((a, b) => STATUS_RANK[b.mt.status] - STATUS_RANK[a.mt.status]);
-
-        const rankedMachines = [...machines].sort((a, b) => getMachineSummary(b).score - getMachineSummary(a).score);
-
-        const alertsHtml = activeAlerts.length
-          ? `<div class="alerts-banner">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-                <strong style="font-size:0.86rem;">&#9888;&#65039; Active Warnings, Faults &amp; Sensor Errors (${activeAlerts.length})</strong>
-                <span style="font-size:0.74rem;color:var(--text-muted);">Click any alert to jump straight to that motor</span>
-              </div>
-              <div class="alerts-list">
-                ${activeAlerts.map(({ m, mt }) => `
-                  <div class="alert-chip" data-jump-m="${m.id}" data-jump-mt="${mt.id}">
-                    <div>
-                      <div class="alert-chip-title">${m.name} &bull; ${mt.name}</div>
-                      <div class="alert-chip-sub">${mt.reason}</div>
-                    </div>
-                    <span class="badge ${mt.status}">${statusLabel(mt.status)}</span>
-                  </div>
-                `).join("")}
-              </div>
-            </div>`
-          : `<div class="alerts-banner all-clear"><strong style="font-size:0.86rem;color:var(--healthy);">&#10004; All 18 motors across 6 machines are operating normally.</strong></div>`;
-
-        const cardsHtml = rankedMachines.map((m, idx) => {
-          const s = getMachineSummary(m);
-          const secAgo = Math.floor((Date.now() - s.lastSeenMs) / 1000);
-          return `
-            <div class="machine-card status-${s.worst}" data-open-m="${m.id}">
-              <div class="machine-card-top">
-                <div>
-                  <span class="priority-rank">PRIORITY #${idx + 1}</span>
-                  <div class="machine-name">${m.name}</div>
-                  <div class="machine-loc">${m.location}</div>
-                </div>
-                <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
-              </div>
-              <div class="motor-breakdown">
-                ${m.motors.map((mt) => `
-                  <span class="mini-motor-pill">
-                    <span class="mini-dot ${mt.status}"></span>
-                    ${mt.id}: ${statusLabel(mt.status)}
-                  </span>
-                `).join("")}
-              </div>
-              <div class="machine-card-footer">
-                <span>Last seen: <strong>${secAgo}s ago</strong></span>
-                <span style="color:var(--accent);font-weight:700;">Open 3 Motors &rarr;</span>
-              </div>
-            </div>
-          `;
-        }).join("");
-
-        const maintRows = maintenanceTasks.map((t) => {
-          const badgeCls = t.done ? "completed" : t.priority === "Overdue" ? "overdue" : t.priority === "Due Soon" ? "due-soon" : "scheduled";
-          const badgeTxt = t.done ? "Completed" : t.priority;
-          return `
-            <tr class="${t.done ? "task-done" : ""}">
-              <td><strong>${t.machineId}</strong> / ${t.motorId}</td>
-              <td>${t.task}</td>
-              <td style="font-family:var(--mono);font-size:0.76rem;">${t.dueDate}</td>
-              <td><span class="badge ${badgeCls}">${badgeTxt}</span></td>
-              <td>
-                <button type="button" class="btn-sm" data-toggle-task="${t.id}">
-                  ${t.done ? "&#8634; Undo" : "&#10004; Mark Done"}
-                </button>
-              </td>
-            </tr>
-          `;
-        }).join("");
-
-        const motorOptions = machines.flatMap((m) =>
-          m.motors.map((mt) => `<option value="${m.id}|${mt.id}">${m.name} — ${mt.name}</option>`)
-        ).join("");
-
-        container.innerHTML = `
-          ${alertsHtml}
-          <section class="panel" id="maintenanceSection">
-            <div class="section-header" style="margin-top:0;">
-              <h2>&#128197; Scheduled Maintenance</h2>
-              <span>${maintenanceTasks.filter((t) => !t.done).length} open tasks across fleet</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Machine / Motor</th>
-                    <th>Task Description</th>
-                    <th>Due Date</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>${maintRows}</tbody>
-              </table>
-            </div>
-            <form class="add-task-form" id="addTaskForm">
-              <select class="form-select" id="newTaskTarget" required>${motorOptions}</select>
-              <input type="text" id="newTaskDesc" placeholder="Add maintenance task (e.g., Check bearing lubrication)" required />
-              <input type="date" id="newTaskDate" value="2026-12-30" required />
-              <select class="form-select" id="newTaskPriority">
-                <option value="Scheduled">Scheduled</option>
-                <option value="Due Soon">Due Soon</option>
-                <option value="Overdue">Overdue</option>
-              </select>
-              <button type="submit" class="btn-primary">+ Add Task</button>
-            </form>
-          </section>
-
-          <div class="section-header">
-            <h2>Machines Needing Attention Most</h2>
-            <span>Sorted automatically: Fault &rarr; Sensor Error &rarr; Warning &rarr; Healthy</span>
-          </div>
-          <section class="priority-grid">${cardsHtml}</section>
-        `;
-
-        container.querySelectorAll("[data-open-m]").forEach((el) => {
-          el.addEventListener("click", () => openMachine(el.getAttribute("data-open-m")));
-        });
-        container.querySelectorAll("[data-jump-m]").forEach((el) => {
-          el.addEventListener("click", () => openMotor(el.getAttribute("data-jump-m"), el.getAttribute("data-jump-mt")));
-        });
-        container.querySelectorAll("[data-toggle-task]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const id = Number(btn.getAttribute("data-toggle-task"));
-            const task = maintenanceTasks.find((t) => t.id === id);
-            if (task) {
-              task.done = !task.done;
-              showToast(task.done ? "Task marked completed" : "Task reopened");
-              renderHome();
+          es.addEventListener("put", (event) => {
+            if (isPaused) return;
+            try {
+              const payload = JSON.parse(event.data);
+              document.getElementById("connText").textContent = "Firebase Instant";
+              if (!payload.data) return;
+              applyFirebasePatch(payload.path, payload.data);
+              renderAll();
+            } catch (err) {
+              document.getElementById("connText").textContent = "Firebase Error";
             }
           });
-        });
-        document.getElementById("addTaskForm").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const [machineId, motorId] = document.getElementById("newTaskTarget").value.split("|");
-          const task = document.getElementById("newTaskDesc").value.trim();
-          const dueDate = document.getElementById("newTaskDate").value;
-          const priority = document.getElementById("newTaskPriority").value;
-          if (!task) return;
-          maintenanceTasks.unshift({ id: nextTaskId++, machineId, motorId, task, dueDate, priority, done: false });
-          showToast("Scheduled maintenance task added");
-          renderHome();
-        });
-      }
 
-      /* =========================
-         RENDER: MACHINE VIEW (3 MOTORS)
-         ========================= */
-      function renderMachineView() {
-        const m = getMachine(selectedMachineId);
-        const s = getMachineSummary(m);
-        const container = document.getElementById("viewMachine");
+          es.addEventListener("patch", (event) => {
+            if (isPaused) return;
+            try {
+              const payload = JSON.parse(event.data);
+              document.getElementById("connText").textContent = "Firebase Instant";
+              if (!payload.data) return;
+              applyFirebasePatch(payload.path, payload.data);
+              renderAll();
+            } catch (err) {
+              document.getElementById("connText").textContent = "Firebase Error";
+            }
+          });
 
-        container.innerHTML = `
-          <div class="breadcrumb">
-            <a id="bcHome1">Home</a> <span>/</span> <span class="current">${m.name}</span>
-          </div>
-          <section class="panel" style="margin-bottom:16px;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
-              <div>
-                <h2 style="font-size:1.3rem;font-weight:800;display:flex;align-items:center;gap:10px;">
-                  ${m.name} <span class="badge ${s.worst}">${statusLabel(s.worst)}</span>
-                </h2>
-                <p style="font-size:0.8rem;color:var(--text-muted);margin-top:3px;">${m.location} &bull; 3 monitored motors</p>
-              </div>
-              <button type="button" id="btnBackHome">&larr; Back to Priority Overview</button>
-            </div>
-          </section>
-
-          <div class="section-header">
-            <h2>Motors in ${m.name}</h2>
-            <span>Click any motor card to open live charts, thresholds &amp; ESP32 JSON</span>
-          </div>
-          <section class="motors-grid">
-            ${m.motors.map((mt) => {
-              const secAgo = Math.floor((Date.now() - mt.lastSeenMs) / 1000);
-              const isStale = mt.offline || secAgo >= STALE_SEC;
-              return `
-                <div class="motor-card" data-open-mt="${mt.id}">
-                  <div class="motor-card-head">
-                    <div>
-                      <div style="font-size:1.02rem;font-weight:800;">${mt.name}</div>
-                      <div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px;">${mt.reason}</div>
-                    </div>
-                    <span class="badge ${mt.status}">${statusLabel(mt.status)}</span>
-                  </div>
-                  <div class="mini-metrics">
-                    <div class="mini-metric"><div class="m-label">Volt</div><div class="m-val">${mt.voltage === null ? "ERR" : mt.voltage.toFixed(1) + "V"}</div></div>
-                    <div class="mini-metric"><div class="m-label">Curr</div><div class="m-val">${Number.isNaN(mt.current) ? "ERR" : mt.current.toFixed(2) + "A"}</div></div>
-                    <div class="mini-metric"><div class="m-label">Vib</div><div class="m-val">${Number.isNaN(mt.vib) ? "ERR" : mt.vib.toFixed(2) + "g"}</div></div>
-                    <div class="mini-metric"><div class="m-label">Temp</div><div class="m-val">${mt.temp.toFixed(1)}°</div></div>
-                    <div class="mini-metric"><div class="m-label">PWM</div><div class="m-val">${mt.pwm}%</div></div>
-                  </div>
-                  <div class="machine-card-footer">
-                    <span>${isStale ? '<strong style="color:var(--warning);">⚠ Stale (' + secAgo + 's ago)</strong>' : "Seq #" + mt.seq + " • " + secAgo + "s ago"}</span>
-                    <span style="color:var(--accent);font-weight:700;">Inspect Motor &rarr;</span>
-                  </div>
-                </div>
-              `;
-            }).join("")}
-          </section>
-        `;
-
-        document.getElementById("bcHome1").addEventListener("click", openHome);
-        document.getElementById("btnBackHome").addEventListener("click", openHome);
-        container.querySelectorAll("[data-open-mt]").forEach((card) => {
-          card.addEventListener("click", () => openMotor(m.id, card.getAttribute("data-open-mt")));
-        });
-      }
-
-      /* =========================
-         RENDER: MOTOR DETAIL VIEW
-         ========================= */
-      function renderMotorView() {
-        const m = getMachine(selectedMachineId);
-        const mt = getMotor(selectedMachineId, selectedMotorId);
-        const secAgo = Math.floor((Date.now() - mt.lastSeenMs) / 1000);
-        const isStale = mt.offline || secAgo >= STALE_SEC;
-
-        document.getElementById("motorBreadcrumb").innerHTML =
-          `<a id="bcHome2">Home</a> <span>/</span> <a id="bcMach">${m.name}</a> <span>/</span> <span class="current">${mt.name}</span>`;
-        document.getElementById("bcHome2").addEventListener("click", openHome);
-        document.getElementById("bcMach").addEventListener("click", () => openMachine(m.id));
-
-        document.getElementById("detailMotorName").textContent = `${m.name} — ${mt.name}`;
-        const badge = document.getElementById("detailBadge");
-        badge.className = `badge ${mt.status}`;
-        badge.textContent = statusLabel(mt.status);
-        document.getElementById("detailStaleBadge").style.display = isStale ? "inline-flex" : "none";
-        document.getElementById("detailMeta").textContent = `Machine ID: ${m.id} • Motor ID: ${mt.id} • ${m.location}`;
-        document.getElementById("detailLastSeen").textContent = `${secAgo}s ago`;
-        document.getElementById("detailReason").textContent = mt.reason;
-
-        document.getElementById("kpiVoltage").textContent = mt.voltage === null ? "ERR" : mt.voltage.toFixed(2);
-        document.getElementById("kpiCurrent").textContent = Number.isNaN(mt.current) ? "ERR" : mt.current.toFixed(2);
-        document.getElementById("kpiVib").textContent = Number.isNaN(mt.vib) ? "ERR" : mt.vib.toFixed(2);
-        document.getElementById("kpiTemp").textContent = mt.temp.toFixed(1);
-        document.getElementById("kpiPwm").textContent = mt.pwm;
-        document.getElementById("pwmBar").style.width = `${mt.pwm}%`;
-        document.getElementById("kpiLink").textContent = isStale ? "STALE" : "ONLINE";
-        document.getElementById("kpiLink").style.color = isStale ? "var(--warning)" : "var(--healthy)";
-        document.getElementById("kpiSeq").textContent = `Seq #${mt.seq}`;
-
-        document.getElementById("kpiCurrentNote").textContent = `Warn ≥ ${thresholds.currentWarn.toFixed(2)}A • Fault ≥ ${thresholds.currentFault.toFixed(2)}A`;
-        document.getElementById("kpiVibNote").textContent = `Warn ≥ ${thresholds.vibWarn.toFixed(2)}g • Fault ≥ ${thresholds.vibFault.toFixed(2)}g`;
-        document.getElementById("kpiTempNote").textContent = `Warn ≥ ${thresholds.tempWarn.toFixed(1)}°C • Fault ≥ ${thresholds.tempFault.toFixed(1)}°C`;
-
-        const staleBtn = document.getElementById("btnSimStale");
-        staleBtn.classList.toggle("active-stale", mt.offline);
-        staleBtn.textContent = mt.offline ? "📡 Restore Online" : "📡 Toggle Stale";
-
-        const mtTasks = maintenanceTasks.filter((t) => t.motorId === mt.id);
-        document.getElementById("motorMaintBox").innerHTML = mtTasks.length
-          ? `<strong>Scheduled Maintenance:</strong><br>` + mtTasks.map((t) =>
-              `<div style="margin-top:4px;color:var(--text-muted);">&bull; ${t.task} (${t.dueDate}) — <strong>${t.done ? "Done" : t.priority}</strong></div>`
-            ).join("")
-          : `<span style="color:var(--text-muted);">No maintenance tasks scheduled for ${mt.id}.</span>`;
-
-        const payload = {
-          machine_id: m.id,
-          motor_id: mt.id,
-          seq: mt.seq,
-          voltage_v: mt.voltage === null ? null : Number(mt.voltage.toFixed(2)),
-          current_a: Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)),
-          vib_g: Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)),
-          ambient_temp_c: Number(mt.temp.toFixed(1)),
-          speed_pct: mt.pwm,
-          status: statusLabel(mt.status),
-          timestamp: new Date().toISOString()
-        };
-        document.getElementById("jsonPreview").textContent = JSON.stringify(payload, null, 2);
-
-        renderEventLog();
-        drawLineChart(document.getElementById("currentChart"), mt.histCurr, { color: "#38bdf8", maxY: Math.max(1.8, thresholds.currentFault + 0.3), warn: thresholds.currentWarn, fault: thresholds.currentFault });
-        drawLineChart(document.getElementById("vibChart"), mt.histVib, { color: "#2dd4bf", maxY: Math.max(1.0, thresholds.vibFault + 0.3), warn: thresholds.vibWarn, fault: thresholds.vibFault });
-        drawLineChart(document.getElementById("tempChart"), mt.histTemp, { color: "#fb923c", maxY: Math.max(50, thresholds.tempFault + 6), warn: thresholds.tempWarn, fault: thresholds.tempFault });
-      }
-
-      function renderEventLog() {
-        const el = document.getElementById("eventLog");
-        const filtered = eventLogs.filter((l) => l.motorId === selectedMotorId || l.motorId === "SYS");
-        el.innerHTML = filtered.length
-          ? filtered.map((item) => `
-              <div class="log-item ${item.status}">
-                <span class="log-time">${item.time}</span>
-                <span><strong>[${item.motorId}]</strong> ${item.msg}</span>
-              </div>
-            `).join("")
-          : `<div style="font-size:0.74rem;color:var(--text-muted);padding:6px;">No transitions logged for ${selectedMotorId} yet.</div>`;
-      }
-
-      /* =========================
-         RESPONSIVE CANVAS CHARTS
-         ========================= */
-      function drawLineChart(canvas, data, opt) {
-        const rect = canvas.parentElement.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
-        const w = Math.max(220, rect.width);
-        const h = Math.max(140, rect.height);
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-        const ctx = canvas.getContext("2d");
-        ctx.scale(dpr, dpr);
-
-        const styles = getComputedStyle(document.documentElement);
-        const gridColor = styles.getPropertyValue("--border").trim();
-        const textColor = styles.getPropertyValue("--text-muted").trim();
-        const warnColor = styles.getPropertyValue("--warning").trim();
-        const faultColor = styles.getPropertyValue("--fault").trim();
-
-        const padL = 38, padR = 10, padT = 12, padB = 18;
-        const plotW = w - padL - padR, plotH = h - padT - padB;
-        const toY = (v) => padT + plotH - (clamp(v, 0, opt.maxY) / opt.maxY) * plotH;
-        const toX = (i) => padL + (i / Math.max(1, MAX_HISTORY - 1)) * plotW;
-
-        ctx.clearRect(0, 0, w, h);
-        ctx.strokeStyle = gridColor; ctx.lineWidth = 1;
-        ctx.fillStyle = textColor; ctx.font = "10px -apple-system, sans-serif";
-        ctx.textAlign = "right"; ctx.textBaseline = "middle";
-        for (let i = 0; i <= 4; i++) {
-          const val = (opt.maxY / 4) * i;
-          const y = toY(val);
-          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-          ctx.fillText(val.toFixed(1), padL - 5, y);
-        }
-
-        const drawDash = (val, color) => {
-          if (val > opt.maxY) return;
-          ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]);
-          ctx.beginPath(); ctx.moveTo(padL, toY(val)); ctx.lineTo(w - padR, toY(val)); ctx.stroke();
-          ctx.restore();
-        };
-        drawDash(opt.warn, warnColor);
-        drawDash(opt.fault, faultColor);
-
-        ctx.strokeStyle = opt.color; ctx.lineWidth = 2.2; ctx.lineJoin = "round"; ctx.beginPath();
-        let active = false;
-        const offset = MAX_HISTORY - data.length;
-        data.forEach((v, i) => {
-          if (v === null || Number.isNaN(v)) { active = false; return; }
-          const x = toX(i + offset), y = toY(v);
-          if (!active) { ctx.moveTo(x, y); active = true; } else { ctx.lineTo(x, y); }
-        });
-        ctx.stroke();
-      }
-
-      /* =========================
-         SIMULATION TICK
-         ========================= */
-      function stepSimulation() {
-        if (isPaused) return;
-        if (useFirebase) {
+          es.onerror = () => {
+            if (useFirebase && !isPaused) {
+              document.getElementById("connText").textContent = "Reconnecting...";
+            }
+          };
+        } catch (err) {
           fetchFromFirebase();
-          return;
         }
-        machines.forEach((m) => {
-          m.motors.forEach((mt) => {
-            if (mt.offline) return;
-            mt.seq += 1;
-            mt.lastSeenMs = Date.now();
-
-            if (mt.mode === "healthy") {
-              mt.voltage = clamp(7.4 + rand(-0.1, 0.1), 6.9, 8.1);
-              mt.current = clamp(0.45 + rand(-0.07, 0.07), 0.28, 0.65);
-              mt.vib = clamp(0.17 + rand(-0.04, 0.04), 0.08, 0.26);
-              mt.temp = clamp(27.8 + rand(-0.4, 0.4), 25.0, 32.0);
-              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 55, 80));
-            } else if (mt.mode === "warn_curr") {
-              mt.voltage = clamp(7.15 + rand(-0.1, 0.1), 6.6, 7.6);
-              mt.current = clamp(Math.max(thresholds.currentWarn + 0.08, 0.92) + rand(-0.04, 0.05), 0.5, 1.5);
-              mt.vib = clamp(0.24 + rand(-0.04, 0.04), 0.12, 0.34);
-              mt.temp = clamp(32.5 + rand(-0.3, 0.4), 28.0, 35.8);
-              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 68, 86));
-            } else if (mt.mode === "warn_vib") {
-              mt.voltage = clamp(7.25 + rand(-0.1, 0.1), 6.8, 7.7);
-              mt.current = clamp(0.62 + rand(-0.05, 0.05), 0.4, 0.78);
-              mt.vib = clamp(Math.max(thresholds.vibWarn + 0.07, 0.44) + rand(-0.03, 0.04), 0.2, 0.58);
-              mt.temp = clamp(31.8 + rand(-0.3, 0.4), 28.0, 35.5);
-              mt.pwm = Math.round(clamp(mt.pwm + rand(-2, 2), 66, 84));
-            } else if (mt.mode === "fault") {
-              mt.voltage = clamp(6.8 + rand(-0.15, 0.15), 6.0, 7.3);
-              mt.current = clamp(Math.max(thresholds.currentFault + 0.1, 1.32) + rand(-0.05, 0.08), 0.8, 1.7);
-              mt.vib = clamp(Math.max(thresholds.vibFault + 0.1, 0.72) + rand(-0.05, 0.08), 0.45, 1.15);
-              mt.temp = clamp(39.4 + rand(-0.4, 0.5), 34.0, 44.5);
-              mt.pwm = Math.round(clamp(mt.pwm + rand(-3, 3), 75, 96));
-            } else if (mt.mode === "error") {
-              mt.voltage = null; mt.current = NaN; mt.vib = NaN;
-            }
-
-            evaluateMotor(mt);
-            mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
-            mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
-            mt.histTemp.push(Number(mt.temp.toFixed(1)));
-            if (mt.histCurr.length > MAX_HISTORY) mt.histCurr.shift();
-            if (mt.histVib.length > MAX_HISTORY) mt.histVib.shift();
-            if (mt.histTemp.length > MAX_HISTORY) mt.histTemp.shift();
-          });
-        });
-        renderAll();
       }
 
       /* =========================
-         LIVE FIREBASE POLLING
+         LIVE FIREBASE POLLING (FALLBACK)
          ========================= */
       async function fetchFromFirebase() {
         try {
@@ -2026,28 +1524,7 @@
           Object.keys(data).forEach((mId) => {
             const mObj = data[mId];
             if (!mObj || !mObj.motors) return;
-            const machine = machines.find((x) => x.id === mId);
-            if (!machine) return;
-            Object.keys(mObj.motors).forEach((mtId) => {
-              const live = mObj.motors[mtId];
-              const mt = machine.motors.find((x) => x.id === mtId);
-              if (!mt || !live) return;
-              mt.seq = live.seq ?? mt.seq;
-              mt.voltage = live.voltage_v === null ? null : Number(live.voltage_v);
-              mt.current = live.current_a === null ? NaN : Number(live.current_a);
-              mt.vib = live.vib_g === null ? NaN : Number(live.vib_g);
-              mt.temp = live.ambient_temp_c !== undefined ? Number(live.ambient_temp_c) : mt.temp;
-              mt.pwm = live.speed_pct !== undefined ? Number(live.speed_pct) : mt.pwm;
-              mt.offline = false;
-              mt.lastSeenMs = Date.now();
-              evaluateMotor(mt);
-              mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
-              mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
-              mt.histTemp.push(Number(mt.temp.toFixed(1)));
-              if (mt.histCurr.length > MAX_HISTORY) mt.histCurr.shift();
-              if (mt.histVib.length > MAX_HISTORY) mt.histVib.shift();
-              if (mt.histTemp.length > MAX_HISTORY) mt.histTemp.shift();
-            });
+            Object.keys(mObj.motors).forEach((mtId) => applyFirebaseMotorPayload(mId, mtId, mObj.motors[mtId]));
           });
           renderAll();
         } catch (err) {
@@ -2055,11 +1532,421 @@
         }
       }
 
+      /* =========================
+         UI, DRAWER & SIMULATION HELPERS
+         ========================= */
+      function nowTimeStr() {
+        return new Date().toLocaleTimeString([], { hour12: false });
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2200);
+      }
+
+      function getMotor(machineId, motorId) {
+        const m = machines.find((x) => x.id === machineId) || machines[0];
+        return m.motors.find((x) => x.id === motorId) || m.motors[0];
+      }
+
+      function addLog(machineId, motorId, level, message) {
+        eventLogs.unshift({
+          time: nowTimeStr(),
+          machineId,
+          motorId,
+          level: level || "healthy",
+          message
+        });
+        if (eventLogs.length > 80) eventLogs.pop();
+        if (currentView === "motor") renderEventLog();
+      }
+
+      function evaluateMotor(mt) {
+        const stale = mt.offline || (Date.now() - mt.lastSeenMs) / 1000 > STALE_SEC;
+        mt.isStale = stale;
+        if (mt.mode === "error" || Number.isNaN(mt.current) || Number.isNaN(mt.vib)) {
+          mt.status = "error";
+          mt.reason = "Sensor read fault (I²C / ADC).";
+          return;
+        }
+        if (mt.current >= thresholds.currentFault || mt.vib >= thresholds.vibFault || mt.temp >= thresholds.tempFault) {
+          mt.status = "fault";
+          mt.reason = "Exceeded fault threshold.";
+          return;
+        }
+        if (mt.current >= thresholds.currentWarn || mt.vib >= thresholds.vibWarn || mt.temp >= thresholds.tempWarn) {
+          mt.status = "warning";
+          mt.reason = "Approaching fault limit.";
+          return;
+        }
+        mt.status = "healthy";
+        mt.reason = "All readings within configured limits.";
+      }
+
+      function openDrawer() {
+        document.getElementById("sidebarDrawer").classList.add("open");
+        document.getElementById("drawerBackdrop").classList.add("open");
+        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "true");
+        document.body.classList.add("drawer-open");
+      }
+
+      function closeDrawer() {
+        document.getElementById("sidebarDrawer").classList.remove("open");
+        document.getElementById("drawerBackdrop").classList.remove("open");
+        document.getElementById("hamburgerBtn").setAttribute("aria-expanded", "false");
+        document.body.classList.remove("drawer-open");
+      }
+
+      function openHome() {
+        currentView = "home";
+        document.getElementById("viewHome").style.display = "";
+        document.getElementById("viewMachine").style.display = "none";
+        document.getElementById("viewMotor").style.display = "none";
+        document.getElementById("activeSelectionLabel").textContent = "All 6 Machines • 18 Motors";
+        closeDrawer();
+        renderAll();
+      }
+
+      function openMachine(machineId) {
+        selectedMachineId = machineId;
+        expandedDrawerMachineId = machineId;
+        currentView = "machine";
+        document.getElementById("viewHome").style.display = "none";
+        document.getElementById("viewMachine").style.display = "";
+        document.getElementById("viewMotor").style.display = "none";
+        const m = machines.find((x) => x.id === machineId) || machines[0];
+        document.getElementById("activeSelectionLabel").textContent = `${m.name} • 3 Motors`;
+        closeDrawer();
+        renderAll();
+      }
+
+      function openMotor(machineId, motorId) {
+        selectedMachineId = machineId;
+        selectedMotorId = motorId;
+        expandedDrawerMachineId = machineId;
+        currentView = "motor";
+        document.getElementById("viewHome").style.display = "none";
+        document.getElementById("viewMachine").style.display = "none";
+        document.getElementById("viewMotor").style.display = "";
+        document.getElementById("activeSelectionLabel").textContent = `${machineId} • ${motorId}`;
+        closeDrawer();
+        renderAll();
+      }
+
       function renderAll() {
         renderSummaryAndDropdown();
-        if (currentView === "home") renderHome();
-        else if (currentView === "machine") renderMachineView();
-        else renderMotorView();
+        if (currentView === "machine") {
+          renderMachineView();
+        } else if (currentView === "motor") {
+          renderMotorView();
+        } else {
+          renderHome();
+        }
+      }
+
+      function renderSummaryAndDropdown() {
+        let fault = 0, error = 0, warning = 0, healthy = 0;
+        machines.forEach((m) => m.motors.forEach((mt) => {
+          if (mt.status === "fault") fault++;
+          else if (mt.status === "error") error++;
+          else if (mt.status === "warning") warning++;
+          else healthy++;
+        }));
+        document.getElementById("sumFault").textContent = fault;
+        document.getElementById("sumError").textContent = error;
+        document.getElementById("sumWarning").textContent = warning;
+        document.getElementById("sumHealthy").textContent = healthy;
+
+        const list = document.getElementById("drawerMachineList");
+        list.innerHTML = machines.map((m) => {
+          const expanded = expandedDrawerMachineId === m.id ? "expanded" : "";
+          const worst = m.motors.reduce((acc, mt) => (STATUS_RANK[mt.status] > STATUS_RANK[acc] ? mt.status : acc), "healthy");
+          return `
+            <div class="drawer-machine ${expanded}">
+              <button type="button" class="drawer-machine-btn" data-drawer-machine="${m.id}">
+                <div class="drawer-machine-info">
+                  <span class="drawer-machine-name">${m.name}</span>
+                  <span class="drawer-machine-loc">${m.location}</span>
+                </div>
+                <div class="drawer-machine-right">
+                  <span class="badge ${worst}">${worst}</span>
+                  <span class="drawer-chevron">&#9654;</span>
+                </div>
+              </button>
+              <div class="drawer-motors">
+                ${m.motors.map((mt) => `
+                  <button type="button" class="drawer-motor-btn ${currentView === "motor" && selectedMotorId === mt.id ? "active" : ""}" data-drawer-motor="${m.id}:${mt.id}">
+                    <span class="drawer-motor-left"><span class="drawer-motor-dot ${mt.status}"></span>${mt.name}</span>
+                    <span class="drawer-motor-status">${mt.status.toUpperCase()}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        list.querySelectorAll("[data-drawer-machine]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-drawer-machine");
+            expandedDrawerMachineId = expandedDrawerMachineId === id ? null : id;
+            openMachine(id);
+          });
+        });
+        list.querySelectorAll("[data-drawer-motor]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const [mId, mtId] = btn.getAttribute("data-drawer-motor").split(":");
+            openMotor(mId, mtId);
+          });
+        });
+      }
+
+      function renderHome() {
+        const ranked = [...machines].sort((a, b) => {
+          const sa = Math.max(...a.motors.map((m) => STATUS_RANK[m.status]));
+          const sb = Math.max(...b.motors.map((m) => STATUS_RANK[m.status]));
+          return sb - sa;
+        });
+
+        const alerts = [];
+        machines.forEach((m) => m.motors.forEach((mt) => {
+          if (mt.status === "fault" || mt.status === "error" || mt.status === "warning") {
+            alerts.push({ m, mt });
+          }
+        }));
+
+        const alertsHtml = alerts.length
+          ? `<section class="alerts-banner">
+               <strong>Active Condition Alerts (${alerts.length})</strong>
+               <div class="alerts-list">
+                 ${alerts.slice(0, 6).map(({ m, mt }) => `
+                   <div class="alert-chip" data-jump-motor="${m.id}:${mt.id}">
+                     <div>
+                       <div class="alert-chip-title">${m.name} &bull; ${mt.id}</div>
+                       <div class="alert-chip-sub">${mt.reason}</div>
+                     </div>
+                     <span class="badge ${mt.status}">${mt.status}</span>
+                   </div>
+                 `).join("")}
+               </div>
+             </section>`
+          : `<section class="alerts-banner all-clear"><strong>All 18 Motors Healthy</strong></section>`;
+
+        const cardsHtml = ranked.map((m, i) => {
+          const worst = m.motors.reduce((acc, mt) => (STATUS_RANK[mt.status] > STATUS_RANK[acc] ? mt.status : acc), "healthy");
+          return `
+            <article class="machine-card status-${worst}" data-jump-machine="${m.id}">
+              <div class="machine-card-top">
+                <div>
+                  <div class="priority-rank">PRIORITY #${i + 1}</div>
+                  <div class="machine-name">${m.name}</div>
+                  <div class="machine-loc">${m.location}</div>
+                </div>
+                <span class="badge ${worst}">${worst}</span>
+              </div>
+              <div class="motor-breakdown">
+                ${m.motors.map((mt) => `<span class="mini-motor-pill"><span class="mini-dot ${mt.status}"></span>${mt.id}: ${mt.status}</span>`).join("")}
+              </div>
+              <div class="machine-card-footer">
+                <span>3 Monitored Motors</span>
+                <span>Inspect &rarr;</span>
+              </div>
+            </article>
+          `;
+        }).join("");
+
+        const maintHtml = `
+          <section class="panel" id="maintenanceSection">
+            <div class="section-header" style="margin-top:0;">
+              <h2>Scheduled Maintenance</h2>
+              <span>${maintenanceTasks.filter((t) => !t.done).length} open tasks</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Machine</th><th>Motor</th><th>Task</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${maintenanceTasks.map((t) => `
+                    <tr class="${t.done ? "task-done" : ""}">
+                      <td>${t.machineId}</td>
+                      <td>${t.motorId}</td>
+                      <td>${t.task}</td>
+                      <td>${t.dueDate}</td>
+                      <td><span class="badge ${t.done ? "completed" : t.priority.toLowerCase().replace(/\s+/g, "-")}">${t.done ? "Completed" : t.priority}</span></td>
+                      <td><button type="button" class="btn-sm" data-toggle-task="${t.id}">${t.done ? "Reopen" : "Done"}</button></td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `;
+
+        const host = document.getElementById("viewHome");
+        host.innerHTML = `${alertsHtml}<div class="section-header"><h2>Priority Machine Ranking</h2><span>Click any machine to inspect its 3 motors</span></div><section class="priority-grid">${cardsHtml}</section>${maintHtml}`;
+
+        host.querySelectorAll("[data-jump-machine]").forEach((el) => el.addEventListener("click", () => openMachine(el.getAttribute("data-jump-machine"))));
+        host.querySelectorAll("[data-jump-motor]").forEach((el) => {
+          const [mId, mtId] = el.getAttribute("data-jump-motor").split(":");
+          el.addEventListener("click", () => openMotor(mId, mtId));
+        });
+        host.querySelectorAll("[data-toggle-task]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = Number(btn.getAttribute("data-toggle-task"));
+            const task = maintenanceTasks.find((x) => x.id === id);
+            if (task) { task.done = !task.done; renderHome(); }
+          });
+        });
+      }
+
+      function renderMachineView() {
+        const m = machines.find((x) => x.id === selectedMachineId) || machines[0];
+        const host = document.getElementById("viewMachine");
+        host.innerHTML = `
+          <div class="breadcrumb"><a data-nav-home>Home</a><span>/</span><span class="current">${m.name}</span></div>
+          <section class="panel">
+            <div class="section-header" style="margin-top:0;"><h2>${m.name} &mdash; ${m.location}</h2><span>3 Monitored Motors</span></div>
+            <div class="motors-grid">
+              ${m.motors.map((mt) => `
+                <article class="motor-card" data-open-motor="${mt.id}">
+                  <div class="motor-card-head">
+                    <div><div class="machine-name">${mt.name}</div><div class="machine-loc">${mt.reason}</div></div>
+                    <span class="badge ${mt.status}">${mt.status}</span>
+                  </div>
+                  <div class="mini-metrics">
+                    <div class="mini-metric"><div class="m-label">Volt</div><div class="m-val">${mt.voltage == null ? "--" : mt.voltage.toFixed(1)}V</div></div>
+                    <div class="mini-metric"><div class="m-label">Curr</div><div class="m-val">${Number.isNaN(mt.current) ? "--" : mt.current.toFixed(2)}A</div></div>
+                    <div class="mini-metric"><div class="m-label">Vib</div><div class="m-val">${Number.isNaN(mt.vib) ? "--" : mt.vib.toFixed(2)}g</div></div>
+                    <div class="mini-metric"><div class="m-label">Temp</div><div class="m-val">${mt.temp.toFixed(1)}&deg;</div></div>
+                    <div class="mini-metric"><div class="m-label">PWM</div><div class="m-val">${mt.pwm}%</div></div>
+                  </div>
+                </article>
+              `).join("")}
+            </div>
+          </section>
+        `;
+        host.querySelector("[data-nav-home]").addEventListener("click", openHome);
+        host.querySelectorAll("[data-open-motor]").forEach((el) => el.addEventListener("click", () => openMotor(m.id, el.getAttribute("data-open-motor"))));
+      }
+
+      function drawSeriesChart(canvasId, series, color, warnVal, faultVal, maxVal) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const w = rect.width, h = rect.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const yFor = (v) => h - 14 - (Math.min(Math.max(v, 0), maxVal) / maxVal) * (h - 26);
+
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.beginPath(); ctx.moveTo(0, yFor(warnVal)); ctx.lineTo(w, yFor(warnVal)); ctx.stroke();
+        ctx.strokeStyle = "#ef4444";
+        ctx.beginPath(); ctx.moveTo(0, yFor(faultVal)); ctx.lineTo(w, yFor(faultVal)); ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let started = false;
+        series.forEach((val, idx) => {
+          if (val === null || Number.isNaN(val)) { started = false; return; }
+          const x = series.length > 1 ? (idx / (series.length - 1)) * w : 0;
+          const y = yFor(val);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+
+      function renderEventLog() {
+        const list = document.getElementById("eventLog");
+        if (!list) return;
+        const filtered = eventLogs.filter((e) => e.motorId === selectedMotorId).slice(0, 25);
+        list.innerHTML = filtered.length
+          ? filtered.map((e) => `<div class="log-item ${e.level}"><span class="log-time">${e.time}</span><span>${e.message}</span></div>`).join("")
+          : `<div class="log-item"><span class="log-time">--:--:--</span><span>No events recorded for ${selectedMotorId} yet.</span></div>`;
+      }
+
+      function renderMotorView() {
+        const m = machines.find((x) => x.id === selectedMachineId) || machines[0];
+        const mt = getMotor(m.id, selectedMotorId);
+        document.getElementById("motorBreadcrumb").innerHTML = `<a id="bcHome">Home</a><span>/</span><a id="bcMachine">${m.name}</a><span>/</span><span class="current">${mt.id}</span>`;
+        document.getElementById("bcHome").addEventListener("click", openHome);
+        document.getElementById("bcMachine").addEventListener("click", () => openMachine(m.id));
+
+        document.getElementById("detailMotorName").textContent = mt.name;
+        const badge = document.getElementById("detailBadge");
+        badge.className = `badge ${mt.status}`;
+        badge.textContent = mt.status;
+        document.getElementById("detailStaleBadge").style.display = mt.isStale ? "" : "none";
+        document.getElementById("detailMeta").textContent = `${m.name} • ${m.location}`;
+        document.getElementById("detailLastSeen").textContent = `${Math.max(0, Math.round((Date.now() - mt.lastSeenMs) / 1000))}s ago`;
+        document.getElementById("detailReason").textContent = mt.reason;
+
+        document.getElementById("kpiVoltage").textContent = mt.voltage == null ? "--" : mt.voltage.toFixed(2);
+        document.getElementById("kpiCurrent").textContent = Number.isNaN(mt.current) ? "--" : mt.current.toFixed(2);
+        document.getElementById("kpiVib").textContent = Number.isNaN(mt.vib) ? "--" : mt.vib.toFixed(2);
+        document.getElementById("kpiTemp").textContent = mt.temp.toFixed(1);
+        document.getElementById("kpiPwm").textContent = mt.pwm;
+        document.getElementById("pwmBar").style.width = `${Math.max(0, Math.min(100, mt.pwm))}%`;
+        document.getElementById("kpiLink").textContent = mt.isStale ? "STALE" : "ONLINE";
+        document.getElementById("kpiSeq").textContent = `Seq #${mt.seq}`;
+        document.getElementById("btnSimStale").classList.toggle("active-stale", mt.offline);
+
+        drawSeriesChart("currentChart", mt.histCurr, "#38bdf8", thresholds.currentWarn, thresholds.currentFault, 1.8);
+        drawSeriesChart("vibChart", mt.histVib, "#2dd4bf", thresholds.vibWarn, thresholds.vibFault, 1.1);
+        drawSeriesChart("tempChart", mt.histTemp, "#fb923c", thresholds.tempWarn, thresholds.tempFault, 55);
+
+        renderEventLog();
+        document.getElementById("jsonPreview").textContent = JSON.stringify({
+          machine_id: m.id,
+          motor_id: mt.id,
+          seq: mt.seq,
+          voltage_v: mt.voltage,
+          current_a: Number.isNaN(mt.current) ? null : mt.current,
+          vib_g: Number.isNaN(mt.vib) ? null : mt.vib,
+          ambient_temp_c: Number(mt.temp.toFixed(1)),
+          speed_pct: mt.pwm,
+          status: mt.status.toUpperCase(),
+          timestamp: Math.floor(mt.lastSeenMs / 1000)
+        }, null, 2);
+      }
+
+      function stepSimulation() {
+        if (isPaused || useFirebase) return;
+        machines.forEach((m) => m.motors.forEach((mt) => {
+          if (mt.offline) { evaluateMotor(mt); return; }
+          mt.seq++;
+          if (mt.mode === "error") {
+            mt.voltage = null; mt.current = NaN; mt.vib = NaN;
+          } else if (mt.mode === "fault") {
+            mt.voltage = 6.8 + rand(-0.1, 0.1); mt.current = 1.3 + rand(-0.06, 0.08); mt.vib = 0.7 + rand(-0.05, 0.06); mt.temp = Math.min(52, mt.temp + rand(-0.2, 0.5)); mt.pwm = 92;
+          } else if (mt.mode === "warn_vib") {
+            mt.voltage = 7.1 + rand(-0.1, 0.1); mt.current = 0.55 + rand(-0.05, 0.05); mt.vib = 0.44 + rand(-0.04, 0.05); mt.pwm = 78;
+          } else if (mt.mode === "warn_curr") {
+            mt.voltage = 7.1 + rand(-0.1, 0.1); mt.current = 0.94 + rand(-0.05, 0.06); mt.vib = 0.22 + rand(-0.03, 0.03); mt.pwm = 78;
+          } else {
+            mt.voltage = 7.35 + rand(-0.08, 0.08); mt.current = 0.45 + rand(-0.05, 0.05); mt.vib = 0.16 + rand(-0.03, 0.03); mt.temp = 27.5 + rand(-0.3, 0.3); mt.pwm = 65;
+          }
+          mt.lastSeenMs = Date.now();
+          evaluateMotor(mt);
+          mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
+          mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
+          mt.histTemp.push(Number(mt.temp.toFixed(1)));
+          if (mt.histCurr.length > MAX_HISTORY) mt.histCurr.shift();
+          if (mt.histVib.length > MAX_HISTORY) mt.histVib.shift();
+          if (mt.histTemp.length > MAX_HISTORY) mt.histTemp.shift();
+        }));
+        renderAll();
       }
 
       /* =========================
@@ -2084,7 +1971,7 @@
       document.getElementById("togglePauseBtn").addEventListener("click", () => {
         isPaused = !isPaused;
         document.getElementById("connPill").classList.toggle("paused", isPaused);
-        document.getElementById("connText").textContent = isPaused ? "Paused" : (useFirebase ? "Firebase Live" : "Stream Live");
+        document.getElementById("connText").textContent = isPaused ? "Paused" : (useFirebase ? "Firebase Instant" : "Stream Live");
         document.getElementById("togglePauseBtn").innerHTML = isPaused ? "&#9654; Resume" : "&#10074;&#10074; Pause";
       });
 
@@ -2093,9 +1980,15 @@
         const btn = document.getElementById("toggleFirebaseBtn");
         btn.innerHTML = useFirebase ? "&#128225; Mode: Firebase Live" : "&#128225; Mode: Simulation";
         btn.classList.toggle("btn-primary", useFirebase);
-        document.getElementById("connText").textContent = useFirebase ? "Connecting..." : "Stream Live";
-        showToast(useFirebase ? "Switched to live Firebase database" : "Switched to simulation mode");
-        if (useFirebase) fetchFromFirebase();
+        if (useFirebase) {
+          document.getElementById("connText").textContent = "Connecting...";
+          showToast("Connected to instant Firebase stream");
+          startFirebaseStream();
+        } else {
+          stopFirebaseStream();
+          document.getElementById("connText").textContent = "Stream Live";
+          showToast("Switched to simulation mode");
+        }
       });
 
       document.getElementById("toggleThemeBtn").addEventListener("click", () => {
