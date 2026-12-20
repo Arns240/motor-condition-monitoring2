@@ -1400,6 +1400,7 @@
       let isPaused = false;
       let useFirebase = false;
       let firebaseStream = null;
+      let firebaseAckTimer = null;
       const FIREBASE_DB_URL = "https://motor-condition-monitoring2-default-rtdb.firebaseio.com";
       const eventLogs = [];
 
@@ -1422,7 +1423,18 @@
         mt.offline = false;
         mt.lastSeenMs = Date.now();
 
-        evaluateMotor(mt);
+        const rawStatus = typeof live.status === "string" ? live.status.trim().toUpperCase() : "";
+        if (rawStatus === "HEALTHY" || rawStatus === "WARNING" || rawStatus === "FAULT") {
+          mt.status = rawStatus.toLowerCase();
+          mt.reason = `Reported by ESP32/LCD (${rawStatus}).`;
+          mt.isStale = false;
+        } else if (rawStatus === "SENSOR ERROR") {
+          mt.status = "error";
+          mt.reason = "Reported by ESP32/LCD (SENSOR ERROR).";
+          mt.isStale = false;
+        } else {
+          evaluateMotor(mt);
+        }
         mt.histCurr.push(Number.isNaN(mt.current) ? null : Number(mt.current.toFixed(2)));
         mt.histVib.push(Number.isNaN(mt.vib) ? null : Number(mt.vib.toFixed(2)));
         mt.histTemp.push(Number(mt.temp.toFixed(1)));
@@ -1463,10 +1475,37 @@
           firebaseStream.close();
           firebaseStream = null;
         }
+        if (firebaseAckTimer) {
+          clearInterval(firebaseAckTimer);
+          firebaseAckTimer = null;
+        }
+      }
+
+      async function sendDashboardAck() {
+        if (!useFirebase || isPaused) return;
+        const ackUrl = `${FIREBASE_DB_URL}/machines/M1/motors/M1A/dash_ack.json`;
+        const payload = {
+          connected: true,
+          mode: "firebase_live",
+          view: currentView,
+          timestamp_ms: Date.now()
+        };
+        try {
+          await fetch(ackUrl, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+            keepalive: true
+          });
+        } catch (_) {
+          // Ignore transient network hiccups during heartbeat ack
+        }
       }
 
       function startFirebaseStream() {
         stopFirebaseStream();
+        sendDashboardAck();
+        firebaseAckTimer = setInterval(sendDashboardAck, 4000);
         try {
           const streamUrl = `${FIREBASE_DB_URL}/machines.json`;
           const es = new EventSource(streamUrl);
